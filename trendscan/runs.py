@@ -21,6 +21,7 @@ from typing import Callable
 
 from .analysis import GeminiAnalyzer
 from .config import Settings
+from .radar import RadarReport, run_radar_scan
 from .scan import ScanReport, run_scan
 from .storage import Store
 
@@ -85,15 +86,20 @@ def settings_for(trigger: str, settings: Settings) -> Settings:
 def run_and_record(settings: Settings, store: Store, trigger: str,
                    analyzer: GeminiAnalyzer | None = None,
                    progress: Callable[[str], None] = lambda msg: None,
-                   sleep: Callable[[float], None] = time.sleep) -> ScanReport:
-    """Take the lock, run one scan, and record it. Raises ScanBusy if a scan is already running."""
+                   sleep: Callable[[float], None] = time.sleep, **radar_options) -> ScanReport | RadarReport:
+    """Take the lock, run one scan, and record it. Raises ScanBusy if a scan is already running.
+    settings.pipeline decides which scan: "radar" (trend scouting) or "evidence" (the earlier one)."""
     if trigger not in TRIGGERS:
         raise ValueError(f"trigger must be one of {TRIGGERS}")
     with scan_lock(lock_path(settings)):
         run_id = store.start_run(trigger)
         try:
-            report = run_scan(settings_for(trigger, settings), store, analyzer=analyzer,
-                              progress=progress, sleep=sleep)
+            if settings.pipeline == "radar":     # radar_options: modes, extra_queries, queries_only
+                report = run_radar_scan(settings, store, analyzer=analyzer, progress=progress, sleep=sleep,
+                                        **radar_options)
+            else:
+                report = run_scan(settings_for(trigger, settings), store, analyzer=analyzer,
+                                  progress=progress, sleep=sleep)
         except Exception as exc:
             store.finish_run(run_id, "error", None, f"{type(exc).__name__}: {exc}"[:300])
             raise
@@ -104,7 +110,34 @@ def run_and_record(settings: Settings, store: Store, trigger: str,
         return report
 
 
-def report_from_dict(data: dict) -> ScanReport:
+def report_from_dict(data: dict) -> ScanReport | RadarReport:
     """Rebuild a stored report; ignores fields that a later version of TrendScan no longer has."""
-    known = {f.name for f in fields(ScanReport)}
-    return ScanReport(**{k: v for k, v in data.items() if k in known})
+    cls = RadarReport if "source_log" in data else ScanReport
+    known = {f.name for f in fields(cls)}
+    return cls(**{k: v for k, v in data.items() if k in known})
+
+
+def run_function(settings: Settings, store: Store, mode: str, trigger: str, start=None, end=None,
+                 analyzer: GeminiAnalyzer | None = None, progress: Callable[[str], None] = lambda msg: None,
+                 sleep: Callable[[float], None] = time.sleep, send: bool = True, now=None):
+    """One run of a function: collect, (scouting) self-check with extra searches, write the report,
+    save it and (send=True) email it. Returns (report, (md_path, csv_path), email_location or None).
+    Raises ScanBusy if another scan is running."""
+    from .report import build_report, coverage_check, default_period, email_report, save_report, select
+    default_start, default_end = default_period(mode, now.date() if now else None)
+    start, end = start or default_start, end or default_end
+    progress(f"Sammeln für {mode} …")
+    run_and_record(settings, store, trigger, analyzer=analyzer, progress=progress, sleep=sleep, modes=(mode,))
+    synth = analyzer or GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model, sleep=sleep, timeout_s=300)
+    extra: list[tuple[str, str]] = []
+    if mode == "scouting":
+        progress("Selbstprüfung: übersehene internationale Entwicklungen …")
+        extra = coverage_check(synth, select(store, settings, mode, start, end))
+        if extra:
+            run_and_record(settings, store, trigger, analyzer=analyzer, progress=progress, sleep=sleep,
+                           modes=("scouting",), extra_queries=extra, queries_only=True)
+    progress("Bericht schreiben …")
+    report = build_report(settings, store, mode, start, end, analyzer=synth, now=now, self_check=extra)
+    paths = save_report(report, settings.reports_dir)
+    location = email_report(settings, report) if send else None
+    return report, paths, location

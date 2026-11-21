@@ -1,8 +1,11 @@
-"""Daily scheduled scans on macOS via launchd (the operating system's own scheduler).
+"""Scheduled runs on macOS via launchd (the operating system's own scheduler). Three jobs:
 
-`install` writes ~/Library/LaunchAgents/local.trendscan.scan.plist and loads it. launchd then
-runs `python -m trendscan scan --scheduled` at the chosen time. If the Mac was asleep at that
-time, launchd runs the scan when it wakes up (not if it was switched off).
+  collect   daily       python -m trendscan scan --scheduled       quiet collection, no email
+  scouting  weekly      python -m trendscan scouting --scheduled   Trend Scouting report (Friday 12:00)
+  scanning  monthly     python -m trendscan scanning --scheduled   Quellenscanning report (1st, 12:00)
+
+`install` writes ~/Library/LaunchAgents/<label>.plist and loads it. If the Mac was asleep at the
+chosen time, launchd runs the job when it wakes up (not if it was switched off).
 
 The plist contains only paths. The API key stays in .env and is read when the scan starts.
 On Windows or Linux, use Task Scheduler or cron with the same command (see README).
@@ -18,7 +21,17 @@ from pathlib import Path
 
 from .config import DATA_DIR, PROJECT_ROOT
 
-LABEL = "local.trendscan.scan"
+LABEL = "local.trendscan.scan"     # the daily collection (name kept from the first version)
+JOBS = {
+    "collect": {"label": LABEL, "args": ["scan", "--scheduled"], "title": "Daily collection"},
+    "scouting": {"label": "local.trendscan.scouting", "args": ["scouting", "--scheduled"], "title": "Trend Scouting"},
+    "scanning": {"label": "local.trendscan.scanning", "args": ["scanning", "--scheduled"], "title": "Quellenscanning"},
+}
+DEFAULTS = {"collect": {"hour": 15, "minute": 0}, "scouting": {"hour": 12, "minute": 0, "weekday": 5},
+            "scanning": {"hour": 12, "minute": 0, "day": 1}}
+WEEKDAY_NAMES = {0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday",
+                 6: "Saturday", 7: "Sunday"}
+CAFFEINATE = ["/usr/bin/caffeinate", "-i", "-s"] if Path("/usr/bin/caffeinate").exists() else []
 LOG_DIR = DATA_DIR / "logs"
 WEEKDAYS = range(1, 6)    # launchd: 0/7 = Sunday, 1 = Monday … 5 = Friday
 
@@ -27,8 +40,8 @@ def supported() -> bool:
     return sys.platform == "darwin"
 
 
-def plist_path() -> Path:
-    return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+def plist_path(job: str = "collect") -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{JOBS[job]['label']}.plist"
 
 
 def parse_time(text: str) -> tuple[int, int]:
@@ -42,15 +55,32 @@ def parse_time(text: str) -> tuple[int, int]:
     return hour, minute
 
 
+def project_python() -> str:
+    """The project's own virtual environment, where TrendScan's packages are installed.
+    Used no matter how the schedule is set (terminal or app), so the scan never runs
+    with a Python that lacks the packages."""
+    venv = PROJECT_ROOT / ".venv" / "bin" / "python"
+    return str(venv) if venv.exists() else sys.executable
+
+
 def build_plist(hour: int, minute: int, weekdays_only: bool = False,
-                python: str = sys.executable, project_root: Path = PROJECT_ROOT) -> bytes:
-    if weekdays_only:
+                python: str | None = None, project_root: Path = PROJECT_ROOT, job: str = "collect",
+                weekday: int | None = None, day: int | None = None) -> bytes:
+    """weekday (0/7 = Sunday … 5 = Friday): weekly on that day; day (1-28): monthly on that day."""
+    python = python or project_python()
+    if weekday is not None:
+        when = {"Weekday": weekday, "Hour": hour, "Minute": minute}
+    elif day is not None:
+        when = {"Day": day, "Hour": hour, "Minute": minute}
+    elif weekdays_only:
         when = [{"Weekday": d, "Hour": hour, "Minute": minute} for d in WEEKDAYS]
     else:
         when = {"Hour": hour, "Minute": minute}
     return plistlib.dumps({
-        "Label": LABEL,
-        "ProgramArguments": [python, "-m", "trendscan", "scan", "--scheduled"],
+        "Label": JOBS[job]["label"],
+        # caffeinate keeps the Mac awake while the scan runs (-i: no idle sleep; -s: no system
+        # sleep while on mains power, also during the short "maintenance" wakes), then lets it sleep.
+        "ProgramArguments": [*CAFFEINATE, python, "-m", "trendscan", *JOBS[job]["args"]],
         "WorkingDirectory": str(project_root),
         "StartCalendarInterval": when,
         "StandardOutPath": str(LOG_DIR / "launchd.log"),
@@ -68,23 +98,26 @@ def _domain() -> str:
     return f"gui/{os.getuid()}"
 
 
-def install(hour: int, minute: int, weekdays_only: bool = False) -> Path:
+def install(hour: int, minute: int, weekdays_only: bool = False, job: str = "collect",
+            weekday: int | None = None, day: int | None = None) -> Path:
     if not supported():
         raise RuntimeError("Automatic installation is only implemented for macOS. See README.")
+    if not (0 <= hour < 24 and 0 <= minute < 60) or (day is not None and not 1 <= day <= 28):
+        raise ValueError("time or day out of range (day of month: 1-28)")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    path = plist_path()
+    path = plist_path(job)
     path.parent.mkdir(parents=True, exist_ok=True)
     _launchctl("bootout", _domain(), str(path))          # unload an older schedule, if any
-    path.write_bytes(build_plist(hour, minute, weekdays_only))
+    path.write_bytes(build_plist(hour, minute, weekdays_only, job=job, weekday=weekday, day=day))
     result = _launchctl("bootstrap", _domain(), str(path))
     if result.returncode != 0:
         raise RuntimeError(f"launchctl bootstrap failed: {result.stderr.strip() or result.returncode}")
     return path
 
 
-def remove() -> bool:
+def remove(job: str = "collect") -> bool:
     """Unload and delete the schedule. Returns False if none was installed."""
-    path = plist_path()
+    path = plist_path(job)
     if not path.exists():
         return False
     _launchctl("bootout", _domain(), str(path))
@@ -92,16 +125,29 @@ def remove() -> bool:
     return True
 
 
-def status() -> dict | None:
-    """None if no schedule is installed, else {'time', 'weekdays_only', 'loaded', 'path'}."""
+def status(job: str = "collect") -> dict | None:
+    """None if no schedule is installed, else {'time', 'weekdays_only', 'weekday', 'day', 'loaded', 'path'}."""
     if not supported():
         return None
-    path = plist_path()
+    path = plist_path(job)
     if not path.exists():
         return None
     data = plistlib.loads(path.read_bytes())
     when = data.get("StartCalendarInterval", {})
     first = when[0] if isinstance(when, list) else when
-    loaded = _launchctl("print", f"{_domain()}/{LABEL}").returncode == 0
+    loaded = _launchctl("print", f"{_domain()}/{JOBS[job]['label']}").returncode == 0
     return {"time": f"{first.get('Hour', 0):02d}:{first.get('Minute', 0):02d}",
-            "weekdays_only": isinstance(when, list), "loaded": loaded, "path": str(path)}
+            "weekdays_only": isinstance(when, list), "weekday": None if isinstance(when, list) else when.get("Weekday"),
+            "day": None if isinstance(when, list) else when.get("Day"), "loaded": loaded, "path": str(path)}
+
+
+def describe(job: str, st: dict | None) -> str:
+    if not st:
+        return "off"
+    if st.get("day"):
+        when = f"monthly on day {st['day']}"
+    elif st.get("weekday") is not None:
+        when = f"every {WEEKDAY_NAMES[st['weekday']]}"
+    else:
+        when = "Mon–Fri" if st["weekdays_only"] else "daily"
+    return f"{when} at {st['time']}" + ("" if st["loaded"] else " · ⚠️ not active")

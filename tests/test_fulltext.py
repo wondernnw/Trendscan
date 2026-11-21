@@ -169,7 +169,7 @@ def test_paper_gets_page_level_evidence_and_citations_are_checked(env):
     assert (ev[1]["status"], ev[1]["cited_page"], ev[1]["page"]) == ("other_page", 2, 3)   # page corrected
     assert ev[2]["status"] == "not_found"                                                   # invented quote caught
     assert result["quote_verified"] is False
-    assert result["coverage"] == {"mode": "full_text", "pages_analysed": 3, "pages_total": 3}
+    assert result["coverage"] == {"mode": "full_text", "pages_analysed": 3, "pages_total": 3, "unit": "page"}
 
 
 def test_rescan_downloads_no_pdf_again_and_makes_no_gemini_call(env):

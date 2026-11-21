@@ -1,4 +1,5 @@
-"""One scan: fetch sources -> store items -> fetch documents -> analyse -> compare versions and editions."""
+"""One scan: fetch sources -> store items -> fetch documents (PDF or web page) -> analyse ->
+compare versions and editions."""
 
 from __future__ import annotations
 
@@ -20,7 +21,8 @@ from .versions import (VersionChanges, build_changes_prompt, changes_cache_key, 
 
 log = logging.getLogger("trendscan")
 
-FULLTEXT_KINDS = {"paper", "report"}   # source kinds for which we try to read the PDF
+FULLTEXT_KINDS = {"paper", "report"}   # default: read the PDF (or the article page) for these kinds
+NOT_A_DOWNLOAD = {"no_pdf", "no_text", "blocked"}   # outcomes that cost one page request at most
 MAX_DOC_ATTEMPTS = 3                   # give up on an unreachable PDF after this many scans
 SECONDS_BETWEEN_DOWNLOADS = 3          # be polite to the source servers
 
@@ -50,6 +52,7 @@ class ScanReport:
     editions_linked: int = 0       # new editions linked to a previous edition in the inbox
     edition_comparisons: int = 0   # edition comparisons made by Gemini in this scan
     editions_pending: int = 0      # edition comparisons waiting for a PDF or for Gemini
+    gemini_second_chances: int = 0 # short Gemini outages waited out (60 s pause, then retried)
 
 
 def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None = None,
@@ -58,10 +61,18 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
     report = ScanReport()
     profiles_version, profiles = load_profiles(settings.profiles_file)
     if analyzer is None:
-        analyzer = GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model)
+        analyzer = GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model, sleep=sleep)
+
+    sources = load_sources(settings.sources_file)
+    by_source = {s["id"]: s for s in sources}
+
+    def wants_document(source_id: str, kind: str) -> bool:
+        """Read the full text? `fulltext:` in sources.yaml decides; otherwise papers and reports."""
+        source = by_source.get(source_id, {})
+        return bool(source["fulltext"]) if "fulltext" in source else kind in FULLTEXT_KINDS
 
     # 1) Collect. A failing source is recorded and skipped; the others still run.
-    for source in load_sources(settings.sources_file):
+    for source in sources:
         progress(f"Fetching {source['name']} …")
         try:
             items = fetch_source(source)
@@ -76,21 +87,23 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
     # 1b) Revisions: has a paper or report we already know been updated at its source?
     check_revisions(settings, store, report, progress)
 
-    # 2) Documents: download and read PDFs of papers/reports we have no full text for yet.
-    #    Bounded by a count and a time budget, so a slow server cannot stall the scan.
+    # 2) Documents: read the PDF, or the article on the source page if there is no PDF, for items
+    #    we have no full text for yet. Bounded by a count and a time budget, so a slow server
+    #    cannot stall the scan.
     started = time.monotonic()
     attempts_this_scan = 0
     wanted = []
     for row in store.inbox():
-        if row["source_kind"] not in FULLTEXT_KINDS:
+        if not wants_document(row["source_id"], row["source_kind"]):
             continue
         item = store.get_item(row["item_id"])
         source_ref = item.pdf_url or item.url      # changes when e.g. arXiv publishes v2
         meta = store.get_document_meta(item.item_id)
         same_ref = bool(meta) and meta["source_ref"] == source_ref
-        if same_ref and not meta["refetch"] and (
+        if same_ref and not meta["refetch"] and meta["status"] != "no_pdf" and (
                 meta["status"] != "inaccessible" or meta["attempts"] >= MAX_DOC_ATTEMPTS):
             continue                               # already have it, or a final answer why not
+        # ("no_pdf" was stored before TrendScan could read web pages: try the page once more.)
         wanted.append((item, source_ref, meta, same_ref))
     # Documents never tried before go first; retries of failed downloads come after them,
     # so one slow server cannot keep other documents waiting scan after scan.
@@ -101,9 +114,9 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
             break                                  # the rest waits for the next scan
         if attempts_this_scan:
             sleep(SECONDS_BETWEEN_DOWNLOADS)
-        progress(f"Reading PDF: {item.title[:60]} …")
+        progress(f"Reading document: {item.title[:60]} …")
         doc = fetch_document(item, settings.max_pdf_mb, settings.pdf_timeout_seconds)
-        if doc.status != "no_pdf":     # "no PDF on this page" cost one page request, not a download
+        if doc.status not in NOT_A_DOWNLOAD:   # a page without anything to read is not a download
             attempts_this_scan += 1
         if same_ref and meta["refetch"] and meta["status"] == "ok" and doc.status != "ok":
             report.docs_failed += 1                # keep the readable copy we have; try again next scan
@@ -123,10 +136,10 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
         item = store.get_item(row["item_id"])
         done_key = row["cache_key"] if row["analysis_status"] == "done" else None
         full_text = None
-        if item.source_kind in FULLTEXT_KINDS:
+        if wants_document(item.source_id, item.source_kind):
             source_ref = item.pdf_url or item.url
             meta = store.get_document_meta(item.item_id)
-            if not meta or meta["source_ref"] != source_ref or (
+            if not meta or meta["source_ref"] != source_ref or meta["status"] == "no_pdf" or (
                     meta["status"] == "inaccessible" and meta["attempts"] < MAX_DOC_ATTEMPTS):
                 # The PDF is still to be fetched (or retried). Don't spend a Gemini call on the
                 # abstract now and another on the full text later: keep what we have and wait.
@@ -137,9 +150,10 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
                     report.pending += 1
                 continue
             if meta["status"] == "ok":
-                pages = store.get_document(item.item_id).pages
-                doc_text, pages_sent = paged_text(pages, settings.max_doc_chars)
-                full_text = {"pages": pages, "doc_text": doc_text, "pages_sent": pages_sent}
+                doc = store.get_document(item.item_id)
+                doc_text, pages_sent = paged_text(doc.pages, settings.max_doc_chars,
+                                                  doc.labels if doc.kind == "web" else None)
+                full_text = {"pages": doc.pages, "doc_text": doc_text, "pages_sent": pages_sent, "kind": doc.kind}
         key = cache_key(item, profiles_version, settings.gemini_model,
                         full_text["doc_text"] if full_text else None)
         if done_key == key:
@@ -148,7 +162,8 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
             if full_text and stored.get("evidence_check_version") != EVIDENCE_CHECK_VERSION:
                 # Our own citation-checking rules changed: re-check the stored result locally.
                 store.save_analysis(item.item_id, key, row["analysis_model"],
-                                    result=check_evidence(stored, full_text["pages"], full_text["pages_sent"]))
+                                    result=check_evidence(stored, full_text["pages"], full_text["pages_sent"],
+                                                          full_text["kind"]))
         else:
             to_analyse.append((item, key, full_text, bool(done_key)))
 
@@ -288,6 +303,7 @@ def run_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | None =
             save_link("failed", cache_key=key, stats=stats, error=str(exc))
             report.failed += 1
 
+    report.gemini_second_chances = getattr(analyzer, "second_chances", 0)
     return report
 
 

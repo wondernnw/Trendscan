@@ -1,12 +1,19 @@
 """Command line for TrendScan.
 
-    python -m trendscan scan                     run one scan now (same as the button in the app)
-    python -m trendscan scan --scheduled         what the scheduler runs (longer PDF time limits)
+    python -m trendscan scan [--scheduled]       collect for both functions now (the daily run; no email)
+    python -m trendscan scanning [--from D --to D] [--no-email] [--scheduled]
+                                                 Quellenscanning: collect, write Source_Scanning_<Stichtag>.md, email it
+                                                 (default period: the previous calendar month)
+    python -m trendscan scouting [--from D --to D] [--no-email] [--scheduled]
+                                                 Trend Scouting: collect, self-check, write Trend_Scouting_<Stichtag>.md,
+                                                 email it (default period: the last 7 days)
     python -m trendscan schedule install --time 07:00 [--weekdays]
     python -m trendscan schedule status
     python -m trendscan schedule remove
     python -m trendscan history                  last scans and their results
     python -m trendscan digest [--preview]       email digest of what is new (test mode: saved to a file)
+    python -m trendscan report [--from 2026-11-01] [--to 2026-11-30] [--all-a]
+                                                 scanning report + evidence log (.md) and finding list (.csv)
 """
 
 from __future__ import annotations
@@ -14,12 +21,13 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from . import schedule
-from .config import load_profiles, load_settings
+from .config import load_profiles, load_settings, load_trends  # noqa: F401  (load_trends: report command)
 from .digest import DigestConfigError, run_digest
+from .radar import RadarReport
 from .runs import ScanBusy, run_and_record
 from .storage import Store
 
@@ -73,19 +81,70 @@ def cmd_scan(args) -> int:
     except Exception:
         log.exception("Scan failed")
         return EXIT_ERROR
-    log.info("Scan finished: fetched=%d new=%d pdfs_read=%d gemini_calls=%d reused=%d pending=%d "
-             "failed=%d new_versions=%d", r.fetched, r.new, r.docs_fetched, r.gemini_calls,
-             r.cache_hits, r.pending, r.failed, r.versions_added)
+    if isinstance(r, RadarReport):
+        log.info("Scan finished: fetched=%d new=%d new_publications=%d web_dropped=%d duplicates=%d "
+                 "gemini_calls=%d classified=%d reused=%d pending=%d failed=%d", r.fetched, r.new,
+                 r.watch_new, r.web_dropped, r.duplicates, r.gemini_calls, r.classified, r.cache_hits,
+                 r.pending, r.failed)
+    else:
+        log.info("Scan finished: fetched=%d new=%d pdfs_read=%d gemini_calls=%d reused=%d pending=%d "
+                 "failed=%d new_versions=%d", r.fetched, r.new, r.docs_fetched, r.gemini_calls,
+                 r.cache_hits, r.pending, r.failed, r.versions_added)
     for name, err in r.source_errors.items():
         log.warning("Source unavailable: %s - %s", name, err)
+    if r.gemini_second_chances:
+        log.info("Gemini had %d short outage(s); waited a minute and continued.", r.gemini_second_chances)
     if r.gemini_stopped:
         log.warning("Gemini paused: %s", r.gemini_stopped)
-    if args.scheduled:
-        make_digest(settings, store)      # a failing digest is logged; the scan itself succeeded
+    if args.scheduled and settings.pipeline != "radar":
+        make_digest(settings, store)      # evidence pipeline only; the radar pipeline emails reports instead
+    return EXIT_OK
+
+
+def _period(args) -> tuple[date | None, date | None]:
+    start = date.fromisoformat(args.start) if args.start else None
+    end = date.fromisoformat(args.to) if args.to else None
+    if start and end and start > end:
+        raise ValueError("--from is after --to")
+    return start, end
+
+
+def cmd_function(args) -> int:
+    """Quellenscanning or Trend Scouting: collect, write the report, save and email it."""
+    from .runs import run_function
+    settings = load_settings()
+    setup_logging(settings.gemini_api_key, settings.smtp_password)
+    try:
+        start, end = _period(args)
+    except ValueError as exc:
+        print(f"Error: {exc} (dates look like 2026-11-30)")
+        return EXIT_ERROR
+    trigger = "scheduled" if args.scheduled else "manual"
+    log.info("%s %s started", trigger.capitalize(), args.command)
+    try:
+        report, (md_path, csv_path), sent = run_function(settings, Store(settings.db_path), args.command, trigger,
+                                                         start, end, progress=log.info, send=not args.no_email)
+    except ScanBusy:
+        log.warning("Another scan is already running. Try again later.")
+        return EXIT_BUSY
+    except Exception:
+        log.exception("%s failed", args.command)
+        return EXIT_ERROR
+    c = report.counts
+    log.info("Report %s – %s: %d relevant of %d findings, %d trend signals, %d updates, %d waiting. %s",
+             report.start, report.end, c["relevant"], c["rows"], c["signals"], c["updates"], c["waiting"], md_path)
+    if report.synthesis_problem:
+        log.warning("Gemini synthesis missing (%s); create the report again later.", report.synthesis_problem)
+    if sent:
+        log.info("Report %s: %s", "saved as email (test mode)" if settings.email_mode == "test" else "sent to", sent)
     return EXIT_OK
 
 
 def make_digest(settings, store, preview: bool = False) -> bool:
+    if settings.pipeline == "radar":
+        log.info("The digest belongs to the evidence pipeline; trend scouting emails its reports "
+                 "(python -m trendscan scanning / scouting).")
+        return True
     _, profiles = load_profiles(settings.profiles_file)
     try:
         digest, location = run_digest(settings, store, profiles, preview=preview)
@@ -113,6 +172,28 @@ def cmd_digest(args) -> int:
 
 
 def cmd_schedule(args) -> int:
+    if args.action == "setup":                  # all three jobs with the team's default times
+        for job, d in schedule.DEFAULTS.items():
+            try:
+                schedule.install(d["hour"], d["minute"], job=job, weekday=d.get("weekday"), day=d.get("day"))
+            except (ValueError, RuntimeError) as exc:
+                print(f"Error: {exc}")
+                return EXIT_ERROR
+            print(f"{schedule.JOBS[job]['title']}: {schedule.describe(job, schedule.status(job))}")
+        return EXIT_OK
+    if args.job != "collect" and args.action == "install":
+        d = schedule.DEFAULTS[args.job]
+        hour, minute = schedule.parse_time(args.time)
+        schedule.install(hour, minute, job=args.job, weekday=d.get("weekday"), day=d.get("day"))
+        print(f"{schedule.JOBS[args.job]['title']}: {schedule.describe(args.job, schedule.status(args.job))}")
+        return EXIT_OK
+    if args.action == "status":
+        for job in schedule.JOBS:
+            print(f"{schedule.JOBS[job]['title']:18} {schedule.describe(job, schedule.status(job))}")
+        return EXIT_OK
+    if args.action == "remove" and args.job != "collect":
+        print("Removed." if schedule.remove(args.job) else "Was not installed.")
+        return EXIT_OK
     if args.action == "install":
         try:
             hour, minute = schedule.parse_time(args.time)
@@ -134,6 +215,29 @@ def cmd_schedule(args) -> int:
             days = "Monday to Friday" if st["weekdays_only"] else "every day"
             print(f"Scheduled scan: {days} at {st['time']} · "
                   f"{'active' if st['loaded'] else 'installed but NOT loaded'}\n{st['path']}")
+    return EXIT_OK
+
+
+def cmd_report(args) -> int:
+    """Write the report of a function from what was already collected (no new collection)."""
+    from .report import build_report, default_period, email_report, save_report
+    settings = load_settings()
+    try:
+        start, end = _period(args)
+    except ValueError as exc:
+        print(f"Error: {exc} (dates look like 2026-11-30)")
+        return EXIT_ERROR
+    d_start, d_end = default_period(args.mode)
+    report = build_report(settings, Store(settings.db_path), args.mode, start or d_start, end or d_end)
+    md_path, csv_path = save_report(report, settings.reports_dir)
+    c = report.counts
+    print(f"{report.start:%d.%m.%Y} – {report.end:%d.%m.%Y}: {c['relevant']} relevant of {c['rows']} findings, "
+          f"{c['signals']} trend signals, {c['updates']} updates, {c['waiting']} waiting, {c['scans']} scans.\n"
+          f"Report:       {md_path}\nFinding list: {csv_path}")
+    if report.synthesis_problem:
+        print(f"Note: Gemini synthesis missing ({report.synthesis_problem}).")
+    if args.email:
+        print(f"Email: {email_report(settings, report)}")
     return EXIT_OK
 
 
@@ -161,8 +265,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="unattended run: longer PDF time limits, recorded as 'scheduled'")
     p.set_defaults(func=cmd_scan)
 
-    p = sub.add_parser("schedule", help="manage the daily scheduled scan (macOS)")
-    p.add_argument("action", choices=["install", "remove", "status"])
+    p = sub.add_parser("schedule", help="manage the scheduled runs (macOS)")
+    p.add_argument("action", choices=["setup", "install", "remove", "status"],
+                   help="setup = all three jobs: daily collection 15:00, scouting Friday 12:00, scanning 1st 12:00")
+    p.add_argument("--job", choices=list(schedule.JOBS), default="collect")
     p.add_argument("--time", default="07:00", help="local time, e.g. 07:00 (default)")
     p.add_argument("--weekdays", action="store_true", help="Monday to Friday only")
     p.set_defaults(func=cmd_schedule)
@@ -175,6 +281,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--preview", action="store_true",
                    help="write data/digests/preview.html only; nothing is remembered as reported")
     p.set_defaults(func=cmd_digest)
+
+    for name, what in (("scanning", "Quellenscanning (default period: previous month)"),
+                       ("scouting", "Trend Scouting (default period: last 7 days)")):
+        p = sub.add_parser(name, help=f"{what}: collect, write the report, save and email it")
+        p.add_argument("--from", dest="start", help="first day, e.g. 2026-11-01")
+        p.add_argument("--to", help="last day = Stichtag, e.g. 2026-11-30")
+        p.add_argument("--no-email", action="store_true", help="save the report only")
+        p.add_argument("--scheduled", action="store_true", help="recorded as a scheduled run")
+        p.set_defaults(func=cmd_function)
+
+    p = sub.add_parser("report", help="write a report from what was already collected (no new collection)")
+    p.add_argument("--mode", choices=["scanning", "scouting"], required=True)
+    p.add_argument("--from", dest="start", help="first day, e.g. 2026-11-01")
+    p.add_argument("--to", help="last day = Stichtag, e.g. 2026-11-30")
+    p.add_argument("--email", action="store_true", help="also email it")
+    p.set_defaults(func=cmd_report)
 
     args = parser.parse_args(argv)
     return args.func(args)

@@ -1,12 +1,58 @@
 # TrendScan
 
-Prototype for technology trend monitoring and scouting. It scans public sources, uses the
-Gemini API (free tier) to summarize items, match them to **fictional** trend profiles and flag
-possible emerging signals, and shows everything in a local evidence inbox with links back to
-the original sources.
+Tool of the Technology Trend & Innovation Management team for two functions:
 
-> **Data rule for the prototype:** only public source material and fictional trend profiles are
-> sent to Gemini. On the free tier Google may use submitted content to improve its products.
+| | **Quellenscanning** (source scanning) | **Trend Scouting** |
+|---|---|---|
+| Question | Is there anything relevant and new in our selected sources? | Which new technology trends and signals are out there? |
+| Where | Only the sources of `reference/Scanning_Sources_v1.0.md` (feeds, targeted arXiv searches, watched overview pages); no free web search | Free web search in the five areas (Bing News per area, per radar trend and open queries; only quality sites), additional tech feeds, Hacker News |
+| Looks for | New publications, **new versions and substantial updates** of studies, reports and radars | Breakthroughs, research, start-ups, open source, new applications, adoption |
+| Report | `Source_Scanning_<Stichtag>.md`: Kurzüberblick · Neue Veröffentlichungen · Neue Trendsignale · Empfehlungen · Scanabdeckung · Recherchelücken | `Trend_Scouting_<Stichtag>.md`: Executive Summary · Technologieentwicklungen · Trendkandidaten/Teiltrends · Buzzwords · Empfehlungen · Quellenverzeichnis · Recherchelücken |
+| Schedule | 1st of the month, 12:00, for the previous month | Fridays 12:00, for the last 7 days (with a self-check for missed developments) |
+
+Focus areas: **Data & AI, Digital Transformation, Finanztechnologien, Distributed Ledger Technology (DLT),
+Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification, never a search filter.
+
+* **Daily collection** (15:00, no email): feeds only show their newest entries, so TrendScan collects
+  every day; the reports select their period afterwards.
+* **Classification per finding** (Gemini, ~20 findings per request, cached): technology area; relation
+  to the radar (Neuer Trend · Teiltrend · Obertrend · Verwandter Trend · Bestehender Trend · nicht
+  relevant) with trend IDs and reasoning; "Was ist neu" (facts per the source) separate from "Warum
+  interessant" (assessment); maturity (Forschung · Ankündigung · Pilot · produktiv); vendor claims;
+  new version/update; relevance for financial markets and central banks (hoch/mittel/gering/unklar).
+* **Reports**: TrendScan writes everything exact from the stored findings (titles, dates, links,
+  numbered sources, coverage of every source, "keine neuen relevanten Inhalte"); Gemini writes only the
+  synthesis and may cite only existing numbers. Reports are final versions (no DRAFT/APPROVED); creating
+  one again for the same Stichtag replaces it. Each report is saved in `data/reports/` with a finding
+  list (CSV) and emailed (summary in the body, report and list attached). No artificial limits on the
+  number of findings.
+* **Updates of known publications**: watched pages with `track_updates: true` are re-read weekly; a
+  substantial change of their text becomes a finding "Aktualisiert: …".
+* **Reference files** in `reference/` are read only: trend names and descriptions come straight from
+  `Trend_Radar.md` (a description saying the definition is still open is never sent); the scan
+  coverage lists every entry of the source list. Technical setup: `config/sources.yaml`
+  (feeds, link patterns, `mode: scanning|scouting`, search queries, quality sites) and
+  `config/trends.yaml` (search terms per trend ID).
+
+> **Data rule:** only public source material and the radar's trend names and short public
+> descriptions are sent to Gemini. On the free tier Google may use submitted content to improve
+> its products. Gemini's own Google Search is not part of the free tier (tested 20 Nov 2026).
+
+### Commands
+
+```bash
+streamlit run app.py                              # the app: switch between the two functions
+python -m trendscan scan                          # collect now for both functions (no email)
+python -m trendscan scanning [--from 2026-11-01 --to 2026-11-30] [--no-email]
+python -m trendscan scouting [--from … --to …] [--no-email]
+python -m trendscan report --mode scanning|scouting [--from … --to …] [--email]   # report only, no collection
+python -m trendscan schedule setup                # daily collection 15:00, scouting Fri 12:00, scanning 1st 12:00
+python -m trendscan schedule status
+```
+
+The earlier evidence pipeline (full text, page quotes, versions, editions) is switched off but kept:
+`TRENDSCAN_PIPELINE=evidence` and `streamlit run app_evidence.py`. Sections below marked
+*(evidence pipeline)* describe it.
 
 ## Setup
 
@@ -32,13 +78,17 @@ python -m pytest -v         # offline tests (fake feeds + fake Gemini)
 ## Scheduled scans
 
 ```bash
-python -m trendscan schedule install --time 07:00             # every day at 07:00 local time
-python -m trendscan schedule install --time 07:00 --weekdays  # Monday to Friday only
+python -m trendscan schedule setup                                  # all three jobs with the default times
+python -m trendscan schedule install --job collect --time 15:00     # daily collection (no email)
+python -m trendscan schedule install --job scouting --time 12:00    # Trend Scouting, Fridays
+python -m trendscan schedule install --job scanning --time 12:00    # Quellenscanning, 1st of the month
 python -m trendscan schedule status
-python -m trendscan schedule remove
+python -m trendscan schedule remove --job scouting
 ```
 
-Run these with the project's virtual environment active: the schedule remembers that Python.
+The same can be done in the app: sidebar → "⏰ Schedules" (time per job, Save / Turn off).
+Jobs: `local.trendscan.scan` (daily collection), `local.trendscan.scouting`, `local.trendscan.scanning`.
+The schedule always runs the project's `.venv/bin/python`, however it was set.
 On macOS, `install` registers a launchd job (`~/Library/LaunchAgents/local.trendscan.scan.plist`)
 that runs `python -m trendscan scan --scheduled`. If the Mac was asleep at that time, the scan runs
 when it wakes up; if it was switched off, that day's scan is skipped. The schedule file contains
@@ -50,6 +100,10 @@ only paths; the API key is read from `.env` when the scan starts.
   including scheduled ones, and a scan history; crashed or stopped scans are marked as such.
 - **Longer PDF limits.** Nobody waits for a scheduled scan, so it allows 300 s per PDF and 1200 s
   in total (manual scans: 120 s / 300 s). Gemini caps are the same for both.
+- **Mac sleep.** The scan runs under macOS `caffeinate`, which keeps the Mac awake until the scan
+  ends (on mains power also during the short "maintenance" wakes of a sleeping Mac). On battery
+  with the Mac asleep, or with the lid closed, the scan only progresses while the Mac is awake;
+  for reliable timing keep the Mac on power, or choose a time when you usually work.
 - **Log.** `data/logs/scan.log` (rotated at 1 MB, git-ignored). The API key is replaced by `***`
   should a library ever include it in a message.
 
@@ -72,9 +126,10 @@ config/sources.yaml ─┐
    scan.py     revision check: arXiv API (current version of known papers), HEAD request
                (change stamp of known report PDFs) → changed documents are fetched again
                      ▼
-   documents.py  papers/reports only: find PDF → download → text per page → `documents` table,
-                 every version archived in `document_versions`
-                 (unreachable, too slow, too large, scanned → flagged, abstract is used instead)
+   documents.py  papers/reports (per source: `fulltext`): find PDF → text per page; no PDF → read
+                 the article on the page itself → numbered passages. robots.txt and crawl-delay
+                 respected. PDF versions archived in `document_versions`
+                 (unreachable, blocked, too slow, too large, scanned → flagged, abstract is used instead)
                      ▼
    scan.py     cache_key = content hash + profiles version + model + prompt version
                            (+ hash of the document text sent, for full-text analyses)
@@ -96,7 +151,7 @@ config/sources.yaml ─┐
 |---|---|
 | `trendscan/config.py` | Settings from env/.env; the only place the API key is read |
 | `trendscan/sources.py` | Fetch + normalize feeds; stable ids; content fingerprint |
-| `trendscan/documents.py` | Find and download PDFs, extract text per page, check quotes and figure/table labels against a page |
+| `trendscan/documents.py` | Polite fetching (robots.txt, crawl-delay); PDFs per page or web articles per passage; check quotes and figure/table labels |
 | `trendscan/versions.py` | Compare two versions (ignoring moved and re-flowed text), prompt and checks for the change summary |
 | `trendscan/editions.py` | Link new editions of recurring publications to the previous edition; comparison prompt |
 | `trendscan/storage.py` | SQLite tables `items`, `analyses`, `documents`, `document_versions`, `version_changes`, `edition_links`, `scan_runs`, `digests` |
@@ -112,8 +167,11 @@ config/sources.yaml ─┐
 
 | Setting | Where | Default |
 |---|---|---|
-| Sources | `config/sources.yaml` | arXiv cs.AI, MIT Technology Review AI, BIS publications, BIS Annual Economic Report, FSB, ECB publications |
-| Trend profiles | `config/trend_profiles.yaml` (bump `version` after edits) | 5 fictional profiles |
+| Pipeline | `TRENDSCAN_PIPELINE` | `radar` (trend scouting); `evidence` = earlier pipeline |
+| Sources, page watch, web search | `config/sources.yaml` | see "Trend scouting" above |
+| Trend radar | `config/trends.yaml` (bump `version` after edits → all findings are classified again) | 23 trends |
+| Findings per Gemini request | `TRENDSCAN_RADAR_BATCH_SIZE` | 20 |
+| Trend profiles (evidence pipeline) | `config/trend_profiles.yaml` | 5 fictional profiles |
 | Model | `TRENDSCAN_GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 | Max Gemini calls per scan | `TRENDSCAN_MAX_ANALYSES_PER_SCAN` | 30 |
 | Pause between calls (s) | `TRENDSCAN_SECONDS_BETWEEN_CALLS` | 12 (≈ 5 requests/min) |
@@ -130,7 +188,31 @@ config/sources.yaml ─┐
 tokens/min or requests/day returns HTTP 429; daily quota resets at midnight Pacific time. Check
 your project's current per-model limits in AI Studio. Each item costs one request.
 
-## Page-level evidence (papers and reports)
+**Short outages.** The free tier is regularly "overloaded" (HTTP 503) or slow for a minute or two.
+TrendScan then waits 60 s and retries the same request once; if that fails too, it stops calling
+Gemini for this scan and the remaining items stay pending. A quota limit (429), a rejected key or an
+unknown model stops at once.
+
+## Full text from web pages *(evidence pipeline)*
+
+Many publications have no PDF (ECB articles, FSB speeches and press releases). TrendScan then reads
+the article on the source page itself, using [trafilatura](https://trafilatura.readthedocs.io) to
+drop menus, footers and cookie notices. The text is split into numbered **passages** (about 3,000
+characters, a new one at every section heading); each passage carries its section heading.
+Gemini cites passages, TrendScan checks each quote against that passage, and the inbox links to
+the page with the quote highlighted (`#:~:text=…`, supported by Chrome, Edge and Safari).
+
+Which sources get full text is set per source with `fulltext:` in `config/sources.yaml`
+(default: on for papers and reports, off for news). MIT Technology Review is set to `false`: its
+articles are commercial content behind a metered paywall, so only the feed teaser is used.
+Web pages are not version-tracked (they change for trivial reasons).
+
+**Polite fetching.** Every request outside the feeds checks the site's `robots.txt` (read with
+TrendScan's own name; a missing file allows everything, a server error means "not now") and keeps
+the site's requested pause between requests (`crawl-delay`; arXiv asks for 15 s, ECB for 5 s;
+at least 3 s, at most 30 s). An address the site does not allow is flagged "blocked" and not fetched.
+
+## Page-level evidence (papers and reports) *(evidence pipeline)*
 
 For items of kind `paper` or `report`, TrendScan reads the PDF and asks Gemini for evidence
 entries: claim, verbatim quote, PDF page, and figure/table/section where relevant. TrendScan then
@@ -143,7 +225,7 @@ checks each entry itself against the stored page text:
 Page numbers are PDF page numbers (what a viewer opens with `#page=N`), which can differ from
 the numbers printed on the pages.
 
-## Version tracking
+## Version tracking *(evidence pipeline)*
 
 Every scan checks whether papers and reports already in the inbox have changed at the source:
 
@@ -161,7 +243,7 @@ The inbox links both versions when both are online (arXiv keeps every version). 
 replaced the file at the same address, the old version is no longer online; TrendScan says so and
 compares against the text it stored.
 
-## Email digest
+## Email digest *(evidence pipeline; the radar pipeline emails its reports)*
 
 After each scheduled scan TrendScan builds a digest of what no earlier digest reported:
 emerging signals, trend matches, new versions with substantive changes, and new editions. Each
@@ -180,7 +262,12 @@ follow in the next digest. No new entries means no digest.
 
 Feed and Gemini text is HTML-escaped in the email, and only http(s) links are kept.
 
-## Editions of recurring publications
+Each entry has an **Open in TrendScan** button (and the email one for the whole inbox). It opens
+the app at `TRENDSCAN_APP_URL` (default `http://localhost:8501`) showing just that item, with its
+evidence expanded. The app runs on your computer, so the buttons work only there and only while the
+app is running; on other devices use the source links in the email.
+
+## Editions of recurring publications *(evidence pipeline)*
 
 A new edition at a new address (BIS Annual Economic Report 2026 after 2025, Economic Bulletin
 Issue 7 after Issue 6) is linked to the previous edition when:
@@ -207,8 +294,9 @@ assessment should be revisited. Quotes are checked against the edition they are 
   Report feed lists all editions, so it works from the first scan).
 - Edition comparisons cover the opening pages only; in long reports the first pages include cover,
   copyright and contents.
-- Many FSB and ECB items are web pages or press releases without a PDF; they are analysed from the
-  feed summary and flagged "no PDF".
+- Web article extraction can miss text inside interactive charts or tabs, and very short pages
+  (event notices) have little to analyse. Passages are TrendScan's own numbering, not the site's.
+- Text-fragment links highlight the quote only in browsers that support them; Firefox opens the page.
 - An item is reported in a digest once. If a later full-text analysis changes its assessment, the
   digest does not report it again.
 

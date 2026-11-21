@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import html
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from time import struct_time
@@ -18,7 +19,7 @@ import feedparser
 import requests
 
 USER_AGENT = "TrendScan/0.1 (technology trend research prototype)"
-TRACKING_PARAMS = re.compile(r"^(utm_|fbclid$|gclid$|mc_cid$|mc_eid$)")
+TRACKING_PARAMS = re.compile(r"^(utm_|wt_mc$|fbclid$|gclid$|mc_cid$|mc_eid$)")
 ARXIV_ID = re.compile(r"arxiv\.org/abs/([^v/]+(?:/\d+)?)(v(\d+))?$")
 
 
@@ -36,6 +37,8 @@ class Item:
     summary: str = ""              # abstract / teaser text from the feed (plain text)
     version: str | None = None     # e.g. "v2" for arXiv — basis for later revision tracking
     pdf_url: str | None = None
+    channel: str = "source"        # source (curated list) | web (web search) | watch (new link on a watched page)
+    found_via: str = ""            # e.g. "Bing News: QC" or "Hacker News · 412 points"
 
     @property
     def content_hash(self) -> str:
@@ -119,8 +122,23 @@ def normalize_rss(entry, source: dict, feed_title: str) -> Item:
 
 # ---------- fetching ----------
 
+FEED_PAUSE_SECONDS = 3      # arXiv asks API users for 3 s between calls; harmless for other feeds
+_last_request: dict[str, float] = {}
+
+
+def _pace(url: str, sleep=time.sleep) -> None:
+    """Keep at least FEED_PAUSE_SECONDS between two feed/API requests to the same site."""
+    host = urlsplit(url).netloc
+    if host in _last_request:
+        remaining = _last_request[host] + FEED_PAUSE_SECONDS - time.monotonic()
+        if remaining > 0:
+            sleep(remaining)
+    _last_request[host] = time.monotonic()
+
+
 def fetch_source(source: dict, timeout: int = 30) -> list[Item]:
     """Fetch one source and return normalized Items. Raises on network/HTTP errors."""
+    _pace(source["url"])
     resp = requests.get(source["url"], timeout=timeout, headers={"User-Agent": USER_AGENT})
     resp.raise_for_status()
     feed = feedparser.parse(resp.content)
@@ -135,6 +153,7 @@ def fetch_source(source: dict, timeout: int = 30) -> list[Item]:
 
 def fetch_arxiv_latest(arxiv_ids: list[str], source: dict, timeout: int = 30) -> list[Item]:
     """Ask the arXiv API for the current version of known papers (one request for up to 50 ids)."""
+    _pace("https://export.arxiv.org/api/query")
     resp = requests.get("https://export.arxiv.org/api/query",
                         params={"id_list": ",".join(arxiv_ids), "max_results": len(arxiv_ids)},
                         timeout=timeout, headers={"User-Agent": USER_AGENT})

@@ -231,3 +231,23 @@ def test_scheduled_scan_saves_a_digest(tmp_path, monkeypatch):
             h.close()
     assert len(list((tmp_path / "digests").glob("digest_*.html"))) == 1
     assert "Digest saved (test mode, not sent; 1 entries)" in (tmp_path / "logs" / "scan.log").read_text()
+
+
+def test_digest_links_each_entry_and_the_inbox_into_the_app(env):
+    settings, store = env
+    settings = replace(settings, app_url="http://localhost:8501")
+    add(store, 1, analysis(signal=True))
+    _, location = run_digest(settings, store, PROFILES, when=WHEN)
+    page = open(location, encoding="utf-8").read()
+    assert 'href="http://localhost:8501/"' in page and "Open the TrendScan inbox" in page
+    assert 'href="http://localhost:8501/?item=t%3A1"' in page and "Open in TrendScan" in page
+    eml = next(settings.digest_dir.glob("*.eml")).read_bytes()
+    text = email.message_from_bytes(eml, policy=policy.default).get_body(("plain",)).get_content()
+    assert "Open in TrendScan: http://localhost:8501/?item=t%3A1" in text
+
+
+def test_no_app_buttons_when_no_app_address_is_set(env):
+    settings, store = env
+    add(store, 1, analysis(signal=True))
+    _, location = run_digest(replace(settings, app_url=""), store, PROFILES, when=WHEN)
+    assert "Open in TrendScan" not in open(location, encoding="utf-8").read()

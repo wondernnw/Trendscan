@@ -107,7 +107,9 @@ def test_launchd_file_runs_the_scheduled_scan_and_contains_no_secret():
     raw = schedule.build_plist(7, 30, weekdays_only=True, python="/p/.venv/bin/python",
                                project_root=Path("/p"))
     data = plistlib.loads(raw)
-    assert data["ProgramArguments"] == ["/p/.venv/bin/python", "-m", "trendscan", "scan", "--scheduled"]
+    assert data["ProgramArguments"] == [*schedule.CAFFEINATE, "/p/.venv/bin/python", "-m", "trendscan",
+                                        "scan", "--scheduled"]
+    assert schedule.CAFFEINATE == ["/usr/bin/caffeinate", "-i", "-s"]    # Mac stays awake while scanning
     assert data["WorkingDirectory"] == "/p"
     assert [d["Weekday"] for d in data["StartCalendarInterval"]] == [1, 2, 3, 4, 5]
     assert all((d["Hour"], d["Minute"]) == (7, 30) for d in data["StartCalendarInterval"])

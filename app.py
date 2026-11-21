@@ -1,376 +1,441 @@
-"""TrendScan — Streamlit UI (evidence inbox). Run with:  streamlit run app.py
+"""TrendScan — app for the two functions. Run with:  streamlit run app.py
+
+  Quellenscanning  the selected sources (reference/Scanning_Sources_v1.0.md): new publications,
+                   new versions and updates, trend signals, scan coverage, monthly report
+  Trend Scouting   free web search in the five technology areas: trend candidates and subtrends,
+                   developments per area and radar trend, search log, weekly report
 
 This file only renders. All logic lives in the `trendscan` package.
+(The earlier evidence inbox is still available: TRENDSCAN_PIPELINE=evidence streamlit run app_evidence.py)
 """
 
 from __future__ import annotations
 
-import streamlit as st
-
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from datetime import time as dt_time
 from pathlib import Path
 
-import streamlit.components.v1 as components
+import streamlit as st
 
 from trendscan import schedule
-from trendscan.config import load_profiles, load_settings, load_sources
-from trendscan.runs import ScanBusy, report_from_dict, run_and_record
+from trendscan.config import load_settings, load_trends, load_web_search
+from trendscan.radar import AREAS, MATURITY, MODE_NAMES, RELATIONS, SIGNALS, SOURCE_TYPES, RadarReport, mode_of
+from trendscan.report import (FILE_PREFIX, coverage_rows, default_period, finding_date, in_period, list_reports,
+                              load_sources_all, period_bounds, select)
+from trendscan.runs import ScanBusy, report_from_dict, run_and_record, run_function
 from trendscan.storage import Store
+
+st.set_page_config(page_title="TrendScan", page_icon="🔭", layout="wide")
+
+settings = load_settings()
+store = Store(settings.db_path)
+trends_version, trends = load_trends(settings.trends_file, settings.trend_radar_file)
+trend_names = {t["id"]: t["name"] for t in trends}
+all_sources = load_sources_all(settings)
+sources_by_id = {s["id"]: s for s in all_sources}
+web = load_web_search(settings.sources_file)
+
+PERIODS = {"Last 7 days": 7, "Last 30 days": 30, "Previous month": "month", "Last 90 days": 90, "All": None,
+           "Custom range": "custom"}
+MAX_CARDS = 150        # per list; narrow the filters to see others
+BADGE = {"new_trend": "🌱", "subtrend": "🌿", "supertrend": "🌳", "related": "🔗", "existing": "📊", "none": "⚪",
+         None: "⏳"}
 
 
 def local_time(iso: str | None) -> str:
     """Stored timestamps are UTC; show them in the computer's local time."""
     return datetime.fromisoformat(iso).astimezone().strftime("%d %b %Y, %H:%M") if iso else "–"
 
-st.set_page_config(page_title="TrendScan", page_icon="🔭", layout="wide")
 
-settings = load_settings()
-store = Store(settings.db_path)
-profiles_version, profiles = load_profiles(settings.profiles_file)
-sources = load_sources(settings.sources_file)
+JOB_PURPOSE = {
+    "collect": "Collects new findings for both functions and classifies them. No report, no email.",
+    "scouting": "Collects for Trend Scouting, writes the report for the last 7 days and emails it.",
+    "scanning": "Collects for Quellenscanning, writes the report for the previous month and emails it.",
+}
+WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]          # launchd: 0 = Sunday … 6 = Saturday
 
-# ---------------- sidebar: configuration + scan button ----------------
+
+def render_schedules() -> None:
+    """The three scheduled jobs: status, on/off switch, settings, save changes."""
+    with st.expander("⏰ Schedules"):
+        if not schedule.supported():
+            st.caption("Setting schedules here works on macOS only. See the README for Windows/Linux.")
+            return
+        st.caption("Local time. The Mac must be on; after sleep, a missed run starts when it wakes up.")
+        for job, meta in schedule.JOBS.items():
+            sched = schedule.status(job)
+            d = schedule.DEFAULTS[job]
+            st.markdown(f"**{meta['title']}** — " + (f"✅ On · {schedule.describe(job, sched)}" if sched else "⭕ Off"))
+            st.caption(JOB_PURPOSE[job])
+            hour, minute = schedule.parse_time(sched["time"]) if sched else (d["hour"], d["minute"])
+            weekday = day = None
+            weekdays_only = False
+            if job == "scouting":
+                current = sched["weekday"] if sched and sched.get("weekday") is not None else d["weekday"]
+                weekday = st.selectbox("Weekday", WEEKDAY_ORDER, index=WEEKDAY_ORDER.index(current % 7),
+                                       format_func=schedule.WEEKDAY_NAMES.get, key=f"weekday_{job}")
+            elif job == "scanning":
+                day = st.number_input("Day of the month", min_value=1, max_value=28, step=1, key=f"day_{job}",
+                                      value=int(sched["day"]) if sched and sched.get("day") else d["day"])
+            else:
+                weekdays_only = st.checkbox("Monday to Friday only", key=f"weekdays_{job}",
+                                            value=bool(sched and sched["weekdays_only"]))
+            when = st.time_input("Time", value=dt_time(hour, minute), step=900, key=f"time_{job}")
+            active = st.toggle("Active", value=bool(sched), key=f"on_{job}")
+            changed = bool(sched) and (f"{when:%H:%M}" != sched["time"] or weekdays_only != sched["weekdays_only"]
+                                       or (weekday is not None and weekday != (sched.get("weekday") or 0) % 7)
+                                       or (day is not None and day != sched.get("day")))
+            try:
+                if active and (not sched or (changed and st.button("Save changes", key=f"save_{job}",
+                                                                   type="primary", width="stretch"))):
+                    schedule.install(when.hour, when.minute, weekdays_only, job=job, weekday=weekday, day=day)
+                    st.session_state["schedule_msg"] = (f"✅ {meta['title']} is on: "
+                                                        f"{schedule.describe(job, schedule.status(job))}.")
+                    st.rerun()
+                if not active and sched:
+                    schedule.remove(job)
+                    st.session_state["schedule_msg"] = f"⭕ {meta['title']} is off."
+                    st.rerun()
+            except (ValueError, RuntimeError) as exc:
+                st.warning(f"⚠️ Could not change the schedule: {exc}")
+            if changed:
+                st.caption("You changed the settings: click **Save changes** to apply them.")
+            st.divider()
+        if msg := st.session_state.pop("schedule_msg", None):
+            st.success(msg)
+
+
+def latest_report(mode: str) -> Path | None:
+    return next((p for p in list_reports(settings.reports_dir) if p.name.startswith(FILE_PREFIX[mode])), None)
+
+
+def render_create(mode: str) -> None:
+    """The report box at the top of the main window."""
+    today_ = date.today()
+    d_start, d_end = default_period(mode, today_)
+    with st.container(border=True):
+        st.subheader(f"📄 Create {'Source Scanning' if mode == 'scanning' else 'Trend Scouting'} report")
+        c1, c2, c3 = st.columns([2, 2, 2])
+        picked = c1.date_input("Period (end date = Stichtag)", value=(d_start, d_end), max_value=today_,
+                               format="DD.MM.YYYY", key=f"period_{mode}")
+        r_start, r_end = (picked[0], picked[1]) if len(picked) == 2 else (picked[0], picked[0])
+        collect = c2.checkbox("Collect first (recommended, 3–8 min)", value=True, key=f"collect_{mode}")
+        send = c2.checkbox("Send by email", value=True, key=f"send_{mode}")
+        target = settings.reports_dir / f"{FILE_PREFIX[mode]}_{r_end.isoformat()}.md"
+        ok = True
+        if target.exists():
+            ok = c3.checkbox(f"Replace the existing {target.name}", key=f"replace_{mode}")
+        create = c3.button("Create report", type="primary", disabled=not ok, key=f"create_{mode}", width="stretch")
+        if latest := latest_report(mode):
+            c3.download_button(f"⬇️ Latest: {latest.name}", latest.read_text(encoding="utf-8"), file_name=latest.name,
+                               mime="text/markdown", key=f"latest_{mode}", width="stretch")
+        st.caption("Older reports: tab **📂 Saved reports** below, or the folder " f"`{settings.reports_dir}`.")
+        if create:
+            with st.status("Creating the report …", expanded=True) as status:
+                try:
+                    if collect:
+                        rep, (md_path, _), sent = run_function(settings, store, mode, "manual", r_start, r_end,
+                                                               progress=status.write, send=send)
+                    else:
+                        from trendscan.report import build_report, email_report, save_report
+                        rep = build_report(settings, store, mode, r_start, r_end)
+                        md_path, _ = save_report(rep, settings.reports_dir)
+                        sent = email_report(settings, rep) if send else None
+                    status.update(label=f"Report saved: {Path(md_path).name}", state="complete", expanded=False)
+                    if rep.synthesis_problem:
+                        st.warning(f"The Gemini summary is missing ({rep.synthesis_problem}). All findings are in the "
+                                   "report; create it again later for the summary.")
+                    if sent:
+                        st.success(f"Email: {sent}")
+                except ScanBusy:
+                    status.update(label="Another scan is running; try again in a few minutes", state="error")
+
+
+# ---------------- sidebar ----------------
 with st.sidebar:
     st.title("🔭 TrendScan")
-    st.caption("Prototype · public sources · fictional trend profiles")
+    mode = st.radio("Function", ["scanning", "scouting"], format_func=lambda m: MODE_NAMES[m], horizontal=True)
+    st.caption("Selected sources: new publications, versions and updates." if mode == "scanning" else
+               "Free web search in Data & AI, Digital Transformation, Finanztechnologien, DLT and Cybersecurity.")
 
-    if st.button("Run scan", type="primary", width="stretch"):
-        with st.status("Scanning …", expanded=True) as status:
+    if st.button("Collect now", type="primary", width="stretch",
+                 help="Collect new findings for both functions and classify them (the daily run). No report, no email."):
+        with st.status("Collecting …", expanded=True) as status:
             try:
                 run_and_record(settings, store, "manual", progress=status.write)
-                status.update(label="Scan finished", state="complete", expanded=False)
+                status.update(label="Collection finished", state="complete", expanded=False)
             except ScanBusy:
                 status.update(label="Another scan is already running", state="error", expanded=False)
-                st.warning("A scan is already running (possibly the scheduled one). "
-                           "Its results appear here when it finishes; reload the page then.")
-
-    sched = schedule.status()
-    if sched:
-        days = "Mon–Fri" if sched["weekdays_only"] else "daily"
-        st.caption(f"⏰ Scheduled scan: {days} at {sched['time']}"
-                   + ("" if sched["loaded"] else " · ⚠️ installed but not active"))
-    else:
-        st.caption("⏰ No scheduled scan · `python -m trendscan schedule install --time 07:00`")
-    last_digest = next(iter(store.recent_digests(1)), None)
-    mode = ("test mode, saved, not sent" if settings.email_mode == "test"
-            else f"sent to {', '.join(settings.email_to) or '⚠️ no recipient set'}")
-    st.caption(f"📧 Email digest ({mode}): " + (
-        f"last {local_time(last_digest['created_at'])}, {last_digest['entries']} entries"
-        if last_digest else "none yet · created after each scheduled scan"))
+    render_schedules()
 
     st.divider()
-    st.markdown(f"**Gemini model:** `{settings.gemini_model}`")
-    st.markdown("**API key:** " + ("✅ set" if settings.gemini_configured else "❌ not set — analysis will stay pending"))
-    st.markdown(f"**Max analyses per scan:** {settings.max_analyses_per_scan} "
-                f"(full text: {settings.max_fulltext_per_scan})")
-    with st.expander(f"Sources ({len(sources)})"):
-        for s in sources:
-            st.markdown(f"- [{s['name']}]({s['url']}) · {s['kind']}")
-    with st.expander(f"Trend profiles (v{profiles_version}, fictional)"):
-        for p in profiles:
-            st.markdown(f"- **{p['name']}** · _{p.get('ring', '')}_  \n  {p['description'].strip()}")
+    st.markdown(f"**Gemini model:** `{settings.gemini_model}`  \n**API key:** "
+                + ("✅ set" if settings.gemini_configured else "❌ not set — findings stay unclassified"))
+    mail = ("test mode (saved, not sent)" if settings.email_mode == "test"
+            else f"to {', '.join(settings.email_to) or '⚠️ no recipient set'}")
+    st.caption(f"📧 Reports by email: {mail}")
+    with st.expander(f"Trend radar ({len(trends)})"):
+        for t in trends:
+            st.markdown(f"- **{t['id']}** · {t['name']}" + (" · _not defined yet_" if t.get("undefined") else ""))
+        st.caption("Reference: reference/Trend_Radar.md (read only). Search terms: config/trends.yaml.")
+    with st.expander("Sources" if mode == "scanning" else "Search setup"):
+        if mode == "scanning":
+            for s in [s for s in all_sources if s.get("mode") == "scanning" and s.get("enabled", True)]:
+                st.markdown(f"- {s.get('list_no', '–')} · [{s['name']}]({s['url']})")
+            st.caption("Reference: reference/Scanning_Sources_v1.0.md. Technical setup: config/sources.yaml.")
+        else:
+            bing = web.get("bing") or {}
+            st.markdown(f"**Bing News**, last {bing.get('days', 7)} days, {len(web.get('quality_domains') or [])} "
+                        "quality sites:  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
+                        + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries\n"
+                        + f"- open: {len(bing.get('open_queries', []))} queries")
+            st.markdown("**Feeds:** " + ", ".join(s["name"] for s in all_sources
+                                                  if s.get("mode") == "scouting" and s.get("enabled", True))
+                        + "  \n**Hacker News** top stories")
 
-# ---------------- last scan report ----------------
-runs = store.recent_runs(10)
-last = next((r for r in runs if r["status"] != "running"), None)
-running = next((r for r in runs if r["status"] == "running"), None)
-if running:
-    st.info(f"A {running['trigger']} scan has been running since {local_time(running['started_at'])}. "
-            "Reload the page later to see its results.")
-report = report_from_dict(last["report"]) if last and last["report"] else None
-if last and last["status"] != "ok":
-    st.subheader("Last scan")
-    st.error(f"The last {last['trigger']} scan ({local_time(last['started_at'])}) did not finish: "
-             f"{last['status']}{' — ' + last['error'] if last['error'] else ''}. "
-             "Items collected before that are shown; the next scan continues where it stopped.")
-if report:
-    st.subheader(f"Last scan · {last['trigger']} · {local_time(last['finished_at'])}")
-    c = st.columns(7)
-    c[0].metric("Fetched", report.fetched)
-    c[1].metric("New items", report.new)
-    c[2].metric("PDFs read", report.docs_fetched)
-    c[3].metric("Gemini calls", report.gemini_calls)
-    c[4].metric("Reused (cache)", report.cache_hits)
-    c[5].metric("Pending", report.pending)
-    c[6].metric("Failed", report.failed)
-    if report.docs_waiting:
-        st.info(f"{report.docs_waiting} papers/reports are waiting for their PDF or full-text analysis "
-                "(per-scan limits). Run another scan to continue.")
-    if report.revisions_checked:
-        st.caption(f"Revision check: {report.revisions_checked} papers/reports checked, "
-                   f"{report.revisions_found} changed at the source, {report.versions_added} new versions read, "
-                   f"{report.change_summaries} comparisons summarized, {report.changes_pending} waiting.")
-    if report.editions_linked:
-        st.caption(f"Editions: {report.editions_linked} new editions linked to their previous edition, "
-                   f"{report.edition_comparisons} compared in this scan, {report.editions_pending} waiting.")
-    if report.docs_failed:
-        st.warning(f"{report.docs_failed} PDFs could not be read in this scan. "
-                   "The affected items are flagged in the inbox.")
-    if report.gemini_stopped:
-        st.warning(f"Gemini analysis paused: {report.gemini_stopped} Collected items are still shown; "
-                   "pending items are analysed on the next scan.")
-    for name, err in report.source_errors.items():
-        st.error(f"Source unavailable: **{name}** — {err}")
-if runs:
-    with st.expander(f"Scan history (last {len(runs)})"):
-        st.dataframe(
-            [{"Started": local_time(r["started_at"]), "Trigger": r["trigger"], "Status": r["status"],
-              "New": (r["report"] or {}).get("new"), "PDFs read": (r["report"] or {}).get("docs_fetched"),
-              "Gemini calls": (r["report"] or {}).get("gemini_calls"),
-              "Pending": (r["report"] or {}).get("pending"), "Error": r["error"] or ""}
-             for r in runs],
-            hide_index=True, width="stretch")
-
-if last_digest and last_digest["mode"] == "test" and Path(last_digest["location"]).exists():
-    with st.expander(f"Last email digest: {last_digest['subject']}"):
-        st.caption(f"Test mode: saved as {last_digest['location']} (and .eml); not sent.")
-        components.html(Path(last_digest["location"]).read_text(encoding="utf-8"), height=600, scrolling=True)
-
-# ---------------- inbox ----------------
-rows = store.inbox()
-st.header(f"Evidence inbox ({len(rows)})")
-if not rows:
-    st.info("No items yet. Click **Run scan** in the sidebar.")
+if settings.pipeline != "radar":
+    st.info("TRENDSCAN_PIPELINE is set to 'evidence'. Open the evidence inbox with `streamlit run app_evidence.py`.")
     st.stop()
 
-
-def category(r: dict) -> str:
-    a = r["analysis_result"]
-    if r["analysis_status"] != "done" or not a:
-        return "Pending analysis"
-    if a["emerging_signal"]["is_signal"]:
-        return "Emerging signal"
-    if a["trend_matches"]:
-        return "Matches a trend"
-    return "No match"
-
-
-f1, f2, f3 = st.columns([2, 2, 3])
-cat_filter = f1.multiselect("Show", ["Matches a trend", "Emerging signal", "No match", "Pending analysis"])
-src_filter = f2.multiselect("Source", sorted({r["source_name"] for r in rows}))
-query = f3.text_input("Search title / summary")
-revised = set(store.items_with_revisions())
-editions = {l["new_item_id"]: l for l in store.get_edition_links()}
-newer_edition = {l["old_item_id"]: l["new_item_id"] for l in editions.values()}
+# ---------------- findings ----------------
+st.header(f"{'📚' if mode == 'scanning' else '🧭'} {MODE_NAMES[mode]}")
+render_create(mode)
+rows = [r for r in store.radar_inbox() if mode_of(r, sources_by_id) == mode]
 by_id = {r["item_id"]: r for r in rows}
-c1, c2 = st.columns(2)
-only_revised = c1.checkbox(f"Only items with a new version ({len(revised)})") if revised else False
-only_editions = c2.checkbox(f"Only new editions of a series ({len(editions)})") if editions else False
-
-shown = [
-    r for r in rows
-    if (not cat_filter or category(r) in cat_filter)
-    and (not src_filter or r["source_name"] in src_filter)
-    and (not query or query.lower() in (r["title"] + " " + (r["summary"] or "")).lower())
-    and (not only_revised or r["item_id"] in revised)
-    and (not only_editions or r["item_id"] in editions)
-]
-st.caption(f"Showing {len(shown)} of {len(rows)}")
-
-QUOTE_STATUS = {
-    "verified": "✅ quote found on this page",
-    "other_page": "✅ quote found — Gemini cited p. {cited}, it is on p. {page}",
-    "spans_pages": "✅ quote found, continues onto the next page",
-    "near_match": "🟡 close match on this page — wording differs slightly (e.g. footnote marks, omitted "
-                  "words, a rebuilt table row); compare with the page",
-    "not_found": "⚠️ quote NOT found in the PDF text — verify manually",
-    "too_short": "⚠️ quote too short to verify",
-}
+runs = store.recent_runs(20)
+running = next((r for r in runs if r["status"] == "running"), None)
+if running:
+    st.info(f"A {running['trigger']} run has been going since {local_time(running['started_at'])}. "
+            "Reload the page later to see its results.")
+last = next((r for r in runs if r["status"] != "running" and r["report"] and "source_log" in r["report"]), None)
+report = report_from_dict(last["report"]) if last else None
+if isinstance(report, RadarReport) and report.gemini_stopped:
+    st.warning(f"Gemini paused in the last run: {report.gemini_stopped} Waiting findings are classified next time.")
 
 
-def evidence_markdown(ev: dict, pdf_url: str | None) -> str:
-    """One evidence entry: claim, where to find it, the quote, and our check of it."""
-    page = f"PDF p. {ev['page']}"
-    where = f"[{page} ↗]({pdf_url}#page={ev['page']})" if pdf_url else page
-    if ev["locator"]:
-        check = {True: " ✅ on this page", False: " ⚠️ label not found on this page",
-                 None: " (as reported by Gemini)"}[ev["locator_found"]]
-        where += f" · {ev['locator']}{check}"
-    status = QUOTE_STATUS[ev["status"]].format(cited=ev["cited_page"], page=ev["page"])
-    return f"**{ev['claim']}**  \n{where}\n\n> {ev['quote']}\n\n{status}"
+def relation(r: dict) -> str | None:
+    return r["radar"]["relation"] if r["radar_status"] == "done" and r["radar"] else None
 
 
-BADGE = {"Matches a trend": "🟢", "Emerging signal": "🟣", "No match": "⚪", "Pending analysis": "⏳"}
-
-def page_link(label: str, pdf_url: str | None, page: int) -> str:
-    return f"[{label} p. {page} ↗]({pdf_url}#page={page})" if pdf_url else f"{label} p. {page}"
-
-
-def render_versions(item_id: str) -> None:
-    """Version history of one item: links to both versions, our comparison, Gemini's summary."""
-    versions = store.get_versions(item_id)
-    old, new = versions[-2:]
-    change = store.get_change(item_id, new["version_no"])
-    st.markdown(f"**🔁 New version: {old['label']} → {new['label']}**")
-    if old["pdf_url"] and old["pdf_url"] != new["pdf_url"]:
-        st.markdown(f"[Old version ({old['label']}) ↗]({old['pdf_url']}) · [New version ({new['label']}) ↗]({new['pdf_url']})")
-    else:
-        st.markdown(f"[Current version ↗]({new['pdf_url']}) · The file was replaced at the same address, so the old "
-                    f"version is no longer online. TrendScan compares against the text it read on {old['fetched_at'][:10]}.")
-    if len(versions) > 2:
-        st.caption("Earlier versions on record: " + ", ".join(v["label"] for v in versions[:-2]))
-    if not change:
-        st.info("Comparison follows on the next scan.")
-        return
-    s = change["stats"]
-    share = "less than 1%" if s["changed_share"] < 0.01 else f"about {s['changed_share']:.0%}"
-    st.caption(f"Text comparison by TrendScan: {s['changes']} passages differ ({share} of the text), "
-               f"{s.get('moved_or_reflowed', 0)} only moved or re-flowed · {s['old_pages']} → {s['new_pages']} pages")
-    if change["status"] == "identical":
-        st.markdown("No changes in the text. Only the layout or file differs.")
-        return
-    if change["status"] != "done":
-        st.info(f"⏳ Summary of the changes pending ({change['error'] or 'waiting for Gemini'}). Retried on the next scan.")
-        return
-    res = change["result"]
-    st.markdown(("**Substantive changes.** " if res["substantive"] else "**No substantive changes.** ") + res["summary"])
-    st.markdown(f"**Should the earlier assessment be revisited?** {res['effect_on_assessment']}")
-    with st.expander(f"Changes in detail ({len(res['changes'])})", expanded=res["substantive"]):
-        if s.get("changes_shown", s["changes"]) < s["changes"]:
-            st.caption(f"Gemini saw the first {s['changes_shown']} of {s['changes']} differing passages.")
-        render_change_list(res["changes"], {"old": (old["label"], old["pdf_url"]),
-                                            "new": (new["label"], new["pdf_url"])})
+def md(text: str) -> str:
+    """Feed text is shown as plain text: neutralise Markdown/HTML control characters."""
+    for ch in "\\[]*_`<>#|$":
+        text = (text or "").replace(ch, "\\" + ch)
+    return text
 
 
-def render_change_list(changes: list[dict], sides: dict[str, tuple[str, str | None]]) -> None:
-    """Changes between two versions or editions, each quote with TrendScan's check of it.
-    `sides` maps "old"/"new" to (label, PDF link)."""
-    for ch in changes:
-        lines = [f"**{ch['description']}** · {ch['kind']} · significance _{ch['significance']}_"]
-        for side, (label, pdf_url) in sides.items():
-            quote, status = ch[f"{side}_quote"].strip(), ch[f"{side}_status"]
-            if not quote:
-                continue
-            mark = {"verified": "✅", "other_page": "✅", "spans_pages": "✅", "near_match": "🟡 close match"}.get(
-                status, f"⚠️ not found in the {label}")
-            where = page_link(label, pdf_url, ch[f"{side}_page"]) if status not in (
-                "not_found", "too_short") else label
-            lines.append(f"{where} {mark}\n\n> {quote}")
-        st.markdown("\n\n".join(lines))
-
-
-def render_edition(link: dict, new_pdf: str | None) -> None:
-    """New edition of a recurring publication: link to the previous edition and the comparison."""
-    prev = by_id.get(link["old_item_id"])
-    if not prev:
-        return
-    prev_pdf = prev["doc_pdf_url"] or prev["pdf_url"]
-    st.markdown(f"**📚 New edition. Previous edition: [{prev['title']}]({prev['url']}) ↗** "
-                f"({(prev['published'] or '')[:10] or 'date unknown'})")
-    st.caption(f"Linked by TrendScan because: {link['reason']}.")
-    if link["status"] in ("waiting", "unavailable", "pending", "failed"):
-        icon = {"waiting": "⏳", "pending": "⏳", "unavailable": "⚠️", "failed": "⚠️"}[link["status"]]
-        note = {"waiting": " Comparison follows once both PDFs are read.",
-                "pending": " Retried on the next scan.", "failed": " Retried on the next scan.",
-                "unavailable": ""}[link["status"]]
-        st.info(f"{icon} Editions not compared yet: {link['error'] or link['status']}.{note}")
-        return
-    res, s = link["result"], link["stats"]
-    st.markdown(res["summary"])
-    if res["continuing_themes"]:
-        st.markdown("**Continuing themes:** " + " · ".join(res["continuing_themes"]))
-    st.markdown(f"**Technology relevance:** {res['technology_relevance']}")
-    st.markdown(f"**Should the earlier assessment be revisited?** {res['effect_on_assessment']}")
-    with st.expander(f"Differences in detail ({len(res['changes'])})"):
-        st.caption(f"Compared: pages 1–{s['old_pages_sent']} of {s['old_pages']} (previous edition) and "
-                   f"pages 1–{s['new_pages_sent']} of {s['new_pages']} (new edition). \"Removed\" means not "
-                   "addressed in the compared pages of the new edition, not necessarily absent from it.")
-        render_change_list(res["changes"], {"old": ("previous edition", prev_pdf),
-                                            "new": ("new edition", new_pdf)})
-
-
-for r in shown:
-    a = r["analysis_result"]
-    cat = category(r)
+def render_card(r: dict) -> None:
+    f = r["radar"] if relation(r) else None
     with st.container(border=True):
-        head, links = st.columns([5, 1])
-        head.markdown(f"#### {BADGE[cat]} {r['title']}")
-        authors = ", ".join(r["authors"][:4]) + (" et al." if len(r["authors"]) > 4 else "")
-        meta = [r["publisher"] or r["source_name"], authors or None,
-                (r["published"] or "")[:10] or None, r["source_kind"], r["version"]]
-        head.caption(" · ".join(m for m in meta if m))
-        links.link_button("Open original source ↗", r["url"], width="stretch")
-        pdf_url = r["doc_pdf_url"] or r["pdf_url"]
-        if pdf_url:
-            links.link_button("PDF ↗", pdf_url, width="stretch")
+        url = r["url"] if r["url"].startswith(("https://", "http://")) else None
+        title = f"[{md(r['title'])}]({url})" if url else md(r["title"])
+        st.markdown(f"#### {BADGE[relation(r)]} {title}")
+        meta = [r["publisher"] or r["source_name"], finding_date(r)[:10], r["found_via"] or r["source_name"]]
+        st.caption(" · ".join(md(m) for m in meta if m))
+        if not f:
+            st.caption(f"⏳ Waiting for classification ({md(r['radar_error'] or 'not classified yet')}).")
+            if r["summary"]:
+                st.write(md(r["summary"][:400]))
+            return
+        chips = [f"**{RELATIONS[f['relation']]}**"]
+        if f["trend_ids"]:
+            chips.append(", ".join(f"`{t}` {trend_names.get(t, '')}" for t in f["trend_ids"]))
+        if f["label"]:
+            chips.append(f"_{md(f['label'])}_")
+        chips.append("🔥" * f["novelty"])
+        if f["is_update"]:
+            chips.append("🔁 new version / update")
+        st.markdown(" · ".join(chips))
+        st.markdown(f"**Was ist neu (laut Quelle):** {md(f['what_is_new'])}")
+        if f["why_relevant"]:
+            st.markdown(f"**Warum interessant (Einschätzung):** {md(f['why_relevant'])}")
+        notes = []
+        if f["reasoning"]:
+            notes.append(f"Einordnung: {md(f['reasoning'])}")
+        info = [", ".join(AREAS[a] for a in f["areas"]) or None, MATURITY[f["maturity"]],
+                ("⚠️ " if f["source_type"] == "vendor" else "") + SOURCE_TYPES[f["source_type"]]]
+        notes.append(" · ".join(x for x in info if x))
+        fm, cb = f["relevance_financial_markets"], f["relevance_central_banks"]
+        if {fm, cb} & {"hoch", "mittel"}:
+            notes.append(f"🏦 Finanzmärkte {fm} · Zentralbanken {cb}")
+        st.caption("  \n".join(notes))
 
-        # Evidence flags about the source metadata itself
-        flags = []
-        if not r["published"]:
-            flags.append("publication date missing")
-        if not r["authors"]:
-            flags.append("authors not given by the feed")
-        if not (r["summary"] or "").strip():
-            flags.append("feed provided no text — analysis is based on the title only")
-        full_text_result = bool(a and a.get("evidence") is not None)
-        if r["source_kind"] in ("paper", "report") and not full_text_result:
-            if r["doc_status"] is None:
-                flags.append("full text not retrieved yet — run another scan")
-            elif r["doc_status"] == "ok":
-                flags.append("full text retrieved; page-level analysis follows on the next scan")
-            else:
-                flags.append(f"full text unavailable ({r['doc_detail']}) — analysis is based on the abstract only")
 
-        if cat == "Pending analysis":
-            reason = r["analysis_error"] or "not analysed yet"
-            st.info(f"⏳ Analysis pending ({reason}). The item stays in the inbox and is retried on the next scan.")
-            with st.expander("Source text from feed"):
-                st.write(r["summary"] or "_(none)_")
-        else:
-            left, right = st.columns(2)
-            left.markdown("**What happened** (from the source)")
-            left.write(a["what_happened"])
-            right.markdown("**Assessment** (Gemini's interpretation)")
-            right.write(a["assessment"])
+def render_list(items: list[dict], empty: str) -> None:
+    if not items:
+        st.caption(empty)
+        return
+    for r in items[:MAX_CARDS]:
+        render_card(r)
+    if len(items) > MAX_CARDS:
+        st.caption(f"Showing the first {MAX_CARDS} of {len(items)}. Narrow the filters, or see the report.")
 
-            if a["trend_matches"]:
-                st.markdown("**Matches existing trend profiles**")
-                for m in a["trend_matches"]:
-                    st.markdown(f"- **{m['profile_name']}** · confidence _{m['confidence']}_ — {m['explanation']}")
-            sig = a["emerging_signal"]
-            if sig["is_signal"]:
-                st.markdown(f"**🟣 Possible emerging signal: {sig['signal_name']}**")
-                st.markdown(f"- *Why watch:* {sig['why_watch']}\n- *Evidence needed for a deeper look:* {sig['evidence_needed']}")
 
-            st.markdown(f"**Relevance to central banking / financial services:** {a['central_bank_relevance']}")
-            st.markdown(f"**Suggested next step:** {a['next_step']}")
+def strongest_first(items: list[dict]) -> list[dict]:
+    return sorted(items, key=lambda r: ((r["radar"] or {}).get("novelty", 0), finding_date(r)), reverse=True)
 
-            with st.expander("Evidence & verification", expanded=full_text_result):
-                if full_text_result:
-                    for ev in a["evidence"]:
-                        st.markdown(evidence_markdown(ev, pdf_url))
-                    cov = a["coverage"]
-                    if cov["pages_analysed"] < cov["pages_total"]:
-                        st.markdown(f"**Not analysed:** PDF pages {cov['pages_analysed'] + 1}–{cov['pages_total']} "
-                                    "(beyond the per-document text limit)")
-                else:
-                    mark = "✅ found verbatim in the source text" if a["quote_verified"] else "⚠️ NOT found in the source text — verify manually"
-                    st.markdown(f"> {a['supporting_quote']}\n\n{mark}")
-                st.markdown(f"**Analysed text:** {a['analysed_text']}")
-                for g in a["evidence_gaps"]:
-                    st.markdown(f"- Gap: {g}")
-                st.caption(f"Model {r['analysis_model']} · analysed {r['analyzed_at']} · item id `{r['item_id']}`")
-            if full_text_result:
-                bad = sum(ev["status"] in ("not_found", "too_short") for ev in a["evidence"])
-                near = sum(ev["status"] == "near_match" for ev in a["evidence"])
-                if bad:
-                    flags.append(f"{bad} of {len(a['evidence'])} quotes could not be verified in the PDF text")
-                if near:
-                    flags.append(f"{near} of {len(a['evidence'])} quotes are only a close match")
-                if not a["evidence"]:
-                    flags.append("Gemini gave no page-level evidence")
-            elif not a["quote_verified"]:
-                flags.append("supporting quote could not be verified in the source")
 
-        if r["item_id"] in revised:
-            st.divider()
-            render_versions(r["item_id"])
-        if r["item_id"] in editions:
-            st.divider()
-            render_edition(editions[r["item_id"]], r["doc_pdf_url"] or r["pdf_url"])
-        if r["item_id"] in newer_edition and newer_edition[r["item_id"]] in by_id:
-            newer = by_id[newer_edition[r["item_id"]]]
-            st.caption(f"📚 A newer edition is in the inbox: **{newer['title']}**")
+# Opened from an email link (…/?item=<id>): show just that finding.
+focus = st.query_params.get("item")
+if focus:
+    hit = next((r for r in store.radar_inbox() if r["item_id"] == focus), None)
+    if hit:
+        st.info("Showing one finding from an email link.")
+        if st.button("Show everything"):
+            st.query_params.clear()
+            st.rerun()
+        render_card(hit)
+        st.stop()
+    st.warning("The finding from the link is not in this database. Showing everything.")
 
-        if flags:
-            st.warning("Evidence check: " + "; ".join(flags))
+today = date.today()
+st.subheader("🔎 Findings")
+st.caption(("Everything TrendScan collected from the selected sources, classified by Gemini — the raw material "
+            "of the report. Set the period and filters here; the tabs sort the findings by kind.")
+           if mode == "scanning" else
+           ("Everything TrendScan found in the web search for the five technology areas, classified by Gemini — "
+            "the raw material of the report. Set the period and filters here; the tabs sort the findings by kind."))
+f1, f2, f3, f4 = st.columns([2, 2, 2, 3])
+period = f1.selectbox("Period", list(PERIODS), index=0 if mode == "scouting" else 1)
+choice = PERIODS[period]
+if choice == "custom":
+    picked = st.date_input("Start and end date", value=(today - timedelta(days=29), today), max_value=today,
+                           format="DD.MM.YYYY")
+    start, end = (picked[0], picked[1]) if len(picked) == 2 else (picked[0], picked[0])
+elif choice == "month":
+    start, end = default_period("scanning", today)
+elif choice:
+    start, end = today - timedelta(days=choice - 1), today
+else:
+    start, end = date(2000, 1, 1), today
+areas = f2.multiselect("Technology area", list(AREAS), format_func=AREAS.get)
+relevance = f3.multiselect("Relevance hoch/mittel", ["Finanzmärkte", "Zentralbanken"])
+query = f4.text_input("Search title / text")
+
+shown = []
+for r in rows:
+    f = r["radar"] if relation(r) else {}
+    if not in_period(r, start, end):
+        continue
+    if areas and not set(f.get("areas", [])) & set(areas):
+        continue
+    if relevance and not (("Finanzmärkte" in relevance and f.get("relevance_financial_markets") in ("hoch", "mittel"))
+                          or ("Zentralbanken" in relevance and f.get("relevance_central_banks") in ("hoch", "mittel"))):
+        continue
+    if query and query.lower() not in f"{r['title']} {r['summary'] or ''} {f.get('what_is_new', '')}".lower():
+        continue
+    shown.append(r)
+relevant = [r for r in shown if relation(r) not in (None, "none")]
+signals = strongest_first([r for r in relevant if relation(r) in SIGNALS])
+
+
+def render_all(key: str) -> None:
+    labels = {**{k: v for k, v in RELATIONS.items()}, "waiting": "⏳ waiting"}
+    keep = st.multiselect("Show", list(labels), default=list(labels), format_func=labels.get, key=f"all_{key}")
+    wanted = {None if k == "waiting" else k for k in keep}
+    render_list(strongest_first([r for r in shown if relation(r) in wanted]), "Nothing matches the filters.")
+
+
+def render_saved(mode: str) -> None:
+    saved = [p for p in list_reports(settings.reports_dir) if p.name.startswith(FILE_PREFIX[mode])]
+    st.caption(f"All saved {MODE_NAMES[mode]} reports, newest Stichtag first. Folder: `{settings.reports_dir}` "
+               "(also in VS Code under data/reports).")
+    if not saved:
+        st.caption("No reports yet. Create one in the box at the top.")
+    for p in saved:
+        with st.expander(p.name):
+            text = p.read_text(encoding="utf-8")
+            csv_file = p.with_name(f"Fundliste_{p.stem}.csv")
+            d1, d2 = st.columns(2)
+            d1.download_button("⬇️ Report (.md)", text, file_name=p.name, mime="text/markdown", key=f"dl_{p.name}")
+            if csv_file.exists():
+                d2.download_button("⬇️ Finding list (.csv, Excel)", csv_file.read_bytes(), file_name=csv_file.name,
+                                   mime="text/csv", key=f"dlc_{p.name}")
+            st.markdown(text)
+
+
+def render_log(mode: str) -> None:
+    mine = [r for r in runs if r["report"] and "source_log" in r["report"]]
+    if not mine:
+        st.caption("No log yet. It is created by the next run.")
+        return
+    run = mine[0]
+    rows_ = [x for x in run["report"]["source_log"] if x.get("mode", "scanning") == mode]
+    st.caption(f"Last run ({run['trigger']}, {local_time(run['finished_at'])}): every source and search, "
+               "reachable or not, results found and new.")
+    icon = {"ok": "✅", "warning": "⚠️", "error": "❌", "blocked": "⛔"}
+    st.dataframe([{"": icon.get(x["status"], ""), "Source / search": x["source"], "Channel": x["channel"],
+                   "Found": x["found"], "New": x["new"], "Note": x["detail"]} for x in rows_],
+                 hide_index=True, width="stretch")
+    with st.expander(f"Run history (last {len(runs)})"):
+        st.dataframe([{"Started": local_time(r["started_at"]), "Trigger": r["trigger"], "Status": r["status"],
+                       "New": (r["report"] or {}).get("new"), "Gemini requests": (r["report"] or {}).get("gemini_calls"),
+                       "Waiting": (r["report"] or {}).get("pending"), "Error": r["error"] or ""} for r in runs],
+                     hide_index=True, width="stretch")
+
+
+if mode == "scanning":
+    pubs = strongest_first(relevant)
+    updates = [r for r in pubs if r["radar"]["is_update"]]
+    tabs = st.tabs([f"📚 New publications ({len(pubs)})", f"🔁 New versions & updates ({len(updates)})",
+                    f"🌱 Trend signals ({len(signals)})", f"🗂 All findings ({len(shown)})", "🧾 Scan coverage",
+                    f"📂 Saved reports ({len([p for p in list_reports(settings.reports_dir) if p.name.startswith(FILE_PREFIX[mode])])})"])
+    with tabs[0]:
+        st.caption("Relevant new publications of the selected sources, grouped by source.")
+        groups: dict[str, list[dict]] = {}
+        for r in sorted(pubs, key=lambda r: str(sources_by_id.get(r["source_id"], {}).get("list_no", "99"))):
+            s = sources_by_id.get(r["source_id"], {})
+            groups.setdefault(f"{s.get('list_no', '–')} · {s.get('name', r['source_name'])}", []).append(r)
+        if not groups:
+            st.caption("No relevant new publications in this period.")
+        for name, items in groups.items():
+            with st.expander(f"{name} — {len(items)}"):
+                render_list(items, "")
+    with tabs[1]:
+        st.caption("New versions, new editions and substantial updates of existing studies, reports and radars.")
+        render_list(updates, "No new versions or updates in this period.")
+    with tabs[2]:
+        st.caption("New trends (🌱), subtrends (🌿) and supertrends (🌳) found in the selected sources.")
+        render_list(signals, "No new trend signals in this period.")
+    with tabs[3]:
+        render_all("scanning")
+    with tabs[4]:
+        sel = select(store, settings, "scanning", start, end)
+        cov, gaps = coverage_rows(settings, sel, store.runs_between(*period_bounds(start, end)))
+        st.caption(f"Every entry of the source list, {start:%d.%m.%Y} – {end:%d.%m.%Y}: checked, reachable, findings.")
+        st.dataframe([{"No.": c["no"], "Source": c["name"], "Checked via": c["via"], "Checks (ok)":
+                       f"{c['checks']} ({c['ok']})", "Findings": c["found"], "Relevant": c["relevant"],
+                       "Status": c["status"]} for c in cov], hide_index=True, width="stretch")
+        render_log("scanning")
+    with tabs[5]:
+        render_saved("scanning")
+else:
+    existing = [r for r in relevant if relation(r) in ("existing", "related")]
+    tabs = st.tabs([f"🌱 Trend candidates & subtrends ({len(signals)})", "🧭 By technology area",
+                    f"📊 Radar trends ({len(existing)})", f"🗂 All findings ({len(shown)})", "🧾 Search log",
+                    f"📂 Saved reports ({len([p for p in list_reports(settings.reports_dir) if p.name.startswith(FILE_PREFIX[mode])])})"])
+    with tabs[0]:
+        st.caption("New trends (🌱), subtrends (🌿) and supertrends (🌳), most novel first.")
+        render_list(signals, "No trend candidates in this period.")
+    with tabs[1]:
+        for key, name in AREAS.items():
+            items = strongest_first([r for r in relevant if key in r["radar"]["areas"]])
+            with st.expander(f"{name} — {len(items)}"):
+                render_list(items, "Nothing in this area.")
+        other = [r for r in relevant if not r["radar"]["areas"]]
+        if other:
+            with st.expander(f"Other areas — {len(other)}"):
+                render_list(strongest_first(other), "")
+    with tabs[2]:
+        st.caption("Developments of trends on the radar (📊) and related trends (🔗), grouped by trend.")
+        for t in trends:
+            items = strongest_first([r for r in existing if t["id"] in r["radar"]["trend_ids"]])
+            if items:
+                with st.expander(f"{t['id']} · {t['name']} — {len(items)}"):
+                    render_list(items, "")
+    with tabs[3]:
+        render_all("scouting")
+    with tabs[4]:
+        render_log("scouting")
+    with tabs[5]:
+        render_saved("scouting")

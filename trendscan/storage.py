@@ -10,6 +10,8 @@ Tables:
   digests           — email digests saved (test mode) or sent, and which entries each reported.
   edition_links     — a new edition of a recurring publication, linked to the previous edition,
                       with the comparison of the two.
+  radar             — trend-radar classification of an item (A/B/C, insight, relevance).
+  watch_links       — links already seen on each watched overview page (page watch).
 """
 
 from __future__ import annotations
@@ -120,6 +122,23 @@ CREATE TABLE IF NOT EXISTS digest_entries (
     digest_id   INTEGER NOT NULL REFERENCES digests(digest_id)
 );
 
+CREATE TABLE IF NOT EXISTS radar (
+    item_id       TEXT PRIMARY KEY REFERENCES items(item_id),
+    cache_key     TEXT NOT NULL,   -- content hash + trends version + model + prompt version
+    status        TEXT NOT NULL,   -- done | failed
+    result        TEXT,            -- JSON classification (when done)
+    error         TEXT,
+    model         TEXT,
+    classified_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS watch_links (
+    source_id   TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    first_seen  TEXT NOT NULL,
+    PRIMARY KEY (source_id, url)
+);
+
 CREATE TABLE IF NOT EXISTS scan_runs (
     run_id      INTEGER PRIMARY KEY AUTOINCREMENT,
     trigger     TEXT NOT NULL,     -- manual | scheduled
@@ -152,11 +171,24 @@ class Store:
     @staticmethod
     def _migrate(c: sqlite3.Connection) -> None:
         """Bring a database created by an earlier milestone up to date."""
+        item_cols = {row["name"] for row in c.execute("PRAGMA table_info(items)")}
+        if "channel" not in item_cols:    # source | web | watch
+            c.execute("ALTER TABLE items ADD COLUMN channel TEXT NOT NULL DEFAULT 'source'")
+        if "found_via" not in item_cols:  # e.g. "Bing News: QC"
+            c.execute("ALTER TABLE items ADD COLUMN found_via TEXT")
+        watch_cols = {row["name"] for row in c.execute("PRAGMA table_info(watch_links)")}
+        if "text" not in watch_cols:      # page text of a known publication (update detection)
+            c.execute("ALTER TABLE watch_links ADD COLUMN text TEXT")
+            c.execute("ALTER TABLE watch_links ADD COLUMN checked_at TEXT")
         columns = {row["name"] for row in c.execute("PRAGMA table_info(documents)")}
         if "signature" not in columns:    # change stamp of the PDF on the server (etag etc.)
             c.execute("ALTER TABLE documents ADD COLUMN signature TEXT")
         if "refetch" not in columns:      # 1 = the server copy changed, download it again
             c.execute("ALTER TABLE documents ADD COLUMN refetch INTEGER NOT NULL DEFAULT 0")
+        if "doc_kind" not in columns:     # pdf | web (article text read from the source page)
+            c.execute("ALTER TABLE documents ADD COLUMN doc_kind TEXT NOT NULL DEFAULT 'pdf'")
+        if "labels" not in columns:       # web: JSON list with the section heading of each passage
+            c.execute("ALTER TABLE documents ADD COLUMN labels TEXT")
         # Documents read before version tracking existed become version 1.
         rows = c.execute(
             """SELECT d.item_id, d.pdf_url, d.page_count, d.pages, d.fetched_at, i.version
@@ -193,12 +225,13 @@ class Store:
                 c.execute(
                     """INSERT INTO items (item_id, source_id, source_name, source_kind, url, title,
                            publisher, authors, published, summary, version, pdf_url,
-                           content_hash, first_seen, last_seen)
-                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                           content_hash, first_seen, last_seen, channel, found_via)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                        ON CONFLICT(item_id) DO NOTHING""",
                     (item.item_id, item.source_id, item.source_name, item.source_kind, item.url,
                      item.title, item.publisher, json.dumps(item.authors), item.published,
-                     item.summary, item.version, item.pdf_url, item.content_hash, ts, ts),
+                     item.summary, item.version, item.pdf_url, item.content_hash, ts, ts,
+                     item.channel, item.found_via),
                 )
                 return "new"
             if row["content_hash"] == item.content_hash or _is_older(item.version, row["version"]):
@@ -219,6 +252,11 @@ class Store:
         with self._conn() as c:
             row = c.execute("SELECT * FROM items WHERE item_id = ?", (item_id,)).fetchone()
         return _row_to_item(row) if row else None
+
+    def url_known(self, url: str) -> bool:
+        """True if an item with this address is already stored (from any channel)."""
+        with self._conn() as c:
+            return c.execute("SELECT 1 FROM items WHERE url = ? LIMIT 1", (url,)).fetchone() is not None
 
     def count_items(self) -> int:
         with self._conn() as c:
@@ -255,7 +293,7 @@ class Store:
         """Status of the stored document without loading its page texts."""
         with self._conn() as c:
             row = c.execute(
-                "SELECT source_ref, pdf_url, status, detail, page_count, attempts, signature, refetch "
+                "SELECT source_ref, pdf_url, status, detail, page_count, attempts, signature, refetch, doc_kind "
                 "FROM documents WHERE item_id = ?",
                 (item_id,)).fetchone()
         return dict(row) if row else None
@@ -265,7 +303,8 @@ class Store:
             row = c.execute("SELECT * FROM documents WHERE item_id = ?", (item_id,)).fetchone()
         if not row:
             return None
-        return Document(row["status"], row["detail"] or "", row["pdf_url"], json.loads(row["pages"] or "[]"))
+        return Document(row["status"], row["detail"] or "", row["pdf_url"], json.loads(row["pages"] or "[]"),
+                        kind=row["doc_kind"], labels=json.loads(row["labels"] or "[]"))
 
     def save_document(self, item_id: str, source_ref: str, doc: Document, attempts: int,
                       label: str | None = None) -> bool:
@@ -273,7 +312,7 @@ class Store:
         archived version is also archived as a new version. Returns True if a version was added."""
         added = False
         with self._conn() as c:
-            if doc.status == "ok":
+            if doc.status == "ok" and doc.kind == "pdf":     # web pages are not version-tracked
                 last = c.execute("SELECT version_no, text_hash FROM document_versions WHERE item_id = ? "
                                  "ORDER BY version_no DESC LIMIT 1", (item_id,)).fetchone()
                 new_hash = text_hash(doc.pages)
@@ -284,14 +323,15 @@ class Store:
                                json.dumps(doc.pages), new_hash, now_iso()))
                     added = True
             c.execute(
-                """INSERT INTO documents (item_id, source_ref, pdf_url, status, detail, page_count, pages, attempts, fetched_at)
-                   VALUES (?,?,?,?,?,?,?,?,?)
+                """INSERT INTO documents (item_id, source_ref, pdf_url, status, detail, page_count, pages, attempts,
+                                         fetched_at, doc_kind, labels)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(item_id) DO UPDATE SET source_ref=excluded.source_ref, pdf_url=excluded.pdf_url,
                        status=excluded.status, detail=excluded.detail, page_count=excluded.page_count,
                        pages=excluded.pages, attempts=excluded.attempts, fetched_at=excluded.fetched_at,
-                       refetch=0""",
+                       doc_kind=excluded.doc_kind, labels=excluded.labels, refetch=0""",
                 (item_id, source_ref, doc.pdf_url, doc.status, doc.detail, len(doc.pages),
-                 json.dumps(doc.pages), attempts, now_iso()),
+                 json.dumps(doc.pages), attempts, now_iso(), doc.kind, json.dumps(doc.labels)),
             )
         return added
 
@@ -425,6 +465,18 @@ class Store:
             c.execute("UPDATE scan_runs SET finished_at=?, status=?, report=?, error=? WHERE run_id=?",
                       (now_iso(), status, json.dumps(report) if report is not None else None, error, run_id))
 
+    def runs_between(self, start_iso: str, end_iso: str) -> list[dict]:
+        """Scans that started in [start_iso, end_iso), oldest first, with their report."""
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM scan_runs WHERE started_at >= ? AND started_at < ? ORDER BY run_id",
+                             (start_iso, end_iso)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["report"] = json.loads(d["report"]) if d["report"] else None
+            out.append(d)
+        return out
+
     def recent_runs(self, limit: int = 10) -> list[dict]:
         with self._conn() as c:
             rows = c.execute("SELECT * FROM scan_runs ORDER BY run_id DESC LIMIT ?", (limit,)).fetchall()
@@ -435,6 +487,65 @@ class Store:
             out.append(d)
         return out
 
+    # ----- trend radar -----
+
+    def save_radar(self, item_id: str, cache_key: str, model: str,
+                   result: dict | None = None, error: str | None = None) -> None:
+        with self._conn() as c:
+            c.execute(
+                """INSERT INTO radar (item_id, cache_key, status, result, error, model, classified_at)
+                   VALUES (?,?,?,?,?,?,?)
+                   ON CONFLICT(item_id) DO UPDATE SET cache_key=excluded.cache_key, status=excluded.status,
+                       result=excluded.result, error=excluded.error, model=excluded.model,
+                       classified_at=excluded.classified_at""",
+                (item_id, cache_key, "done" if result is not None else "failed",
+                 json.dumps(result) if result is not None else None, error, model, now_iso()),
+            )
+
+    def radar_inbox(self) -> list[dict]:
+        """All items with their radar classification (if any), newest first."""
+        with self._conn() as c:
+            rows = c.execute(
+                """SELECT i.*, r.cache_key AS radar_key, r.status AS radar_status, r.result AS radar,
+                          r.error AS radar_error, r.model AS radar_model, r.classified_at
+                   FROM items i LEFT JOIN radar r ON r.item_id = i.item_id
+                   ORDER BY COALESCE(i.published, i.first_seen) DESC"""
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["authors"] = json.loads(d["authors"] or "[]")
+            d["radar"] = json.loads(d["radar"]) if d["radar"] else None
+            if d["radar"] and "relation" not in d["radar"]:
+                # classified with the first scheme (A/B/C): shown as waiting until it is classified again
+                d["radar"], d["radar_status"] = None, "outdated"
+            out.append(d)
+        return out
+
+    def watch_seen(self, source_id: str) -> set[str]:
+        with self._conn() as c:
+            return {r["url"] for r in c.execute("SELECT url FROM watch_links WHERE source_id = ?", (source_id,))}
+
+    def watch_links(self, source_id: str) -> list[dict]:
+        with self._conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM watch_links WHERE source_id = ? ORDER BY first_seen",
+                                               (source_id,))]
+
+    def set_watch_text(self, source_id: str, url: str, text: str, checked_at: str | None = None) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE watch_links SET text = ?, checked_at = ? WHERE source_id = ? AND url = ?",
+                      (text, checked_at or now_iso(), source_id, url))
+
+    def item_by_url(self, url: str) -> Item | None:
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM items WHERE url = ? ORDER BY first_seen LIMIT 1", (url,)).fetchone()
+        return _row_to_item(row) if row else None
+
+    def add_watch_links(self, source_id: str, urls: list[str]) -> None:
+        with self._conn() as c:
+            c.executemany("INSERT OR IGNORE INTO watch_links (source_id, url, first_seen) VALUES (?,?,?)",
+                          [(source_id, u, now_iso()) for u in urls])
+
     # ----- inbox -----
 
     def inbox(self) -> list[dict]:
@@ -444,7 +555,7 @@ class Store:
                 """SELECT i.*, a.cache_key, a.status AS analysis_status, a.result AS analysis_result,
                           a.error AS analysis_error, a.model AS analysis_model, a.analyzed_at,
                           d.status AS doc_status, d.detail AS doc_detail, d.pdf_url AS doc_pdf_url,
-                          d.page_count AS doc_page_count
+                          d.page_count AS doc_page_count, d.doc_kind
                    FROM items i LEFT JOIN analyses a ON a.item_id = i.item_id
                    LEFT JOIN documents d ON d.item_id = i.item_id
                    ORDER BY COALESCE(i.published, i.first_seen) DESC"""
@@ -470,5 +581,5 @@ def _row_to_item(row: sqlite3.Row) -> Item:
         source_kind=row["source_kind"], url=row["url"], title=row["title"],
         publisher=row["publisher"] or "", authors=json.loads(row["authors"] or "[]"),
         published=row["published"], summary=row["summary"] or "", version=row["version"],
-        pdf_url=row["pdf_url"],
+        pdf_url=row["pdf_url"], channel=row["channel"] or "source", found_via=row["found_via"] or "",
     )

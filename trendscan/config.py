@@ -7,6 +7,7 @@ The API key and the mail password are read here and nowhere else, and are never 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_DIR = PROJECT_ROOT / "config"
+REFERENCE_DIR = PROJECT_ROOT / "reference"     # the team's reference files: read only, never changed
 DATA_DIR = PROJECT_ROOT / "data"
 
 # Load .env from the project root into os.environ (does not override variables
@@ -24,8 +26,12 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 @dataclass(frozen=True)
 class Settings:
+    # "radar" (default): trend scouting with A/B/C classification (app.py).
+    # "evidence": the earlier evidence pipeline with full text and page quotes (app_evidence.py).
+    pipeline: str = "radar"
     gemini_model: str = "gemini-3.5-flash-lite"
-    max_analyses_per_scan: int = 30   # protects the free-tier daily quota
+    max_analyses_per_scan: int = 30   # protects the free-tier daily quota (Gemini requests per scan)
+    radar_batch_size: int = 20        # findings classified together in one Gemini request
     seconds_between_calls: float = 12  # ~5 requests/minute; measured: 7 s caused frequent 429 retries
     # Full text of papers and reports (PDF)
     max_doc_chars: int = 60_000        # text sent to Gemini per document (whole pages, from page 1)
@@ -39,7 +45,10 @@ class Settings:
     scheduled_doc_seconds_per_scan: float = 1200
     db_path: Path = DATA_DIR / "trendscan.db"
     sources_file: Path = CONFIG_DIR / "sources.yaml"
-    profiles_file: Path = CONFIG_DIR / "trend_profiles.yaml"
+    profiles_file: Path = CONFIG_DIR / "trend_profiles.yaml"   # evidence pipeline only
+    trends_file: Path = CONFIG_DIR / "trends.yaml"            # web search terms per trend id
+    trend_radar_file: Path = REFERENCE_DIR / "Trend_Radar.md"
+    source_list_file: Path = REFERENCE_DIR / "Scanning_Sources_v1.0.md"
     # Email digest. "test" saves each digest to data/digests/ and sends nothing;
     # "smtp" sends it through the mail server below.
     email_mode: str = "test"
@@ -49,6 +58,8 @@ class Settings:
     smtp_port: int = 587
     smtp_user: str | None = None
     digest_dir: Path = DATA_DIR / "digests"
+    reports_dir: Path = DATA_DIR / "reports"   # scanning reports (Markdown) and finding lists (CSV)
+    app_url: str = "http://localhost:8501"     # where the app runs; digest links point here
     # repr=False keeps secrets out of print(settings), logs and tracebacks.
     gemini_api_key: str | None = field(default=None, repr=False)
     smtp_password: str | None = field(default=None, repr=False)
@@ -61,6 +72,8 @@ class Settings:
 def load_settings() -> Settings:
     env = os.environ
     return Settings(
+        pipeline=env.get("TRENDSCAN_PIPELINE", Settings.pipeline).strip().lower(),
+        radar_batch_size=int(env.get("TRENDSCAN_RADAR_BATCH_SIZE", Settings.radar_batch_size)),
         gemini_model=env.get("TRENDSCAN_GEMINI_MODEL", Settings.gemini_model),
         max_analyses_per_scan=int(env.get("TRENDSCAN_MAX_ANALYSES_PER_SCAN", Settings.max_analyses_per_scan)),
         seconds_between_calls=float(env.get("TRENDSCAN_SECONDS_BETWEEN_CALLS", Settings.seconds_between_calls)),
@@ -81,6 +94,7 @@ def load_settings() -> Settings:
         smtp_host=env.get("TRENDSCAN_SMTP_HOST") or None,
         smtp_port=int(env.get("TRENDSCAN_SMTP_PORT", Settings.smtp_port)),
         smtp_user=env.get("TRENDSCAN_SMTP_USER") or None,
+        app_url=env.get("TRENDSCAN_APP_URL", Settings.app_url).strip(),
         gemini_api_key=env.get("GEMINI_API_KEY") or None,
         smtp_password=env.get("TRENDSCAN_SMTP_PASSWORD") or None,
     )
@@ -89,6 +103,70 @@ def load_settings() -> Settings:
 def load_sources(path: Path) -> list[dict]:
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return [s for s in data.get("sources", []) if s.get("enabled", True)]
+
+
+def load_web_search(path: Path) -> dict:
+    """The `web_search:` section of sources.yaml (Bing News, Hacker News, quality domains)."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return data.get("web_search") or {}
+
+
+UNDEFINED_MARKERS = ("noch zu klären", "noch zu klaeren")
+
+
+def parse_trend_radar(text: str) -> list[dict]:
+    """Rows of the table in Trend_Radar.md: | ID | Trend | Kurzbeschreibung |.
+    A description that says the definition is still open is an internal note: it is dropped
+    (never sent anywhere) and the trend is marked `undefined`."""
+    trends = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or not line.lstrip().startswith("|") or cells[0] in ("ID", "") or set(cells[0]) <= set("-: "):
+            continue
+        desc = cells[2].replace("**", "").strip()
+        undefined = any(m in desc.lower() for m in UNDEFINED_MARKERS)
+        trends.append({"id": cells[0], "name": cells[1].replace("**", ""), "description": "" if undefined else desc,
+                       "undefined": undefined})
+    return trends
+
+
+def load_trends(search_file: Path, radar_file: Path | None = None) -> tuple[str, list[dict]]:
+    """Return (version, trends). Names and descriptions come from the reference Trend_Radar.md,
+    the web search terms from config/trends.yaml. `version` changes whenever either file changes,
+    so all findings are classified again after the radar was edited.
+    Without the reference file (tests), trends.yaml may list the trends itself."""
+    import hashlib
+    raw = search_file.read_text(encoding="utf-8") if search_file.exists() else ""
+    data = yaml.safe_load(raw) or {}
+    if radar_file is not None and radar_file.exists():
+        radar_text = radar_file.read_text(encoding="utf-8")
+        trends = parse_trend_radar(radar_text)
+        searches = data.get("search") or {}
+        for t in trends:
+            t["search"] = searches.get(t["id"], "") or ""
+    else:
+        radar_text = ""
+        trends = [dict(t, undefined=not (t.get("description") or "").strip()) for t in data.get("trends", [])]
+    version = hashlib.sha256((raw + radar_text).encode("utf-8")).hexdigest()[:8]
+    return version, trends
+
+
+def parse_source_list(text: str) -> list[dict]:
+    """Entries of Scanning_Sources_vX.md: '### 01 · Name' followed by '- **URL:** …'."""
+    entries = []
+    for m in re.finditer(r"^###\s+(\d+)\s*·\s*(.+?)\s*$(.*?)(?=^###\s|^##\s|\Z)", text, flags=re.M | re.S):
+        url = re.search(r"\*\*URL:\*\*\s*(\S+)", m.group(3))
+        entries.append({"list_no": m.group(1), "name": m.group(2), "url": url.group(1) if url else ""})
+    return entries
+
+
+def load_source_list(path: Path) -> tuple[str, list[dict]]:
+    """(title line, entries) of the reference source list; ("", []) if the file is missing."""
+    if not path.exists():
+        return "", []
+    text = path.read_text(encoding="utf-8")
+    version = re.search(r"\*\*Version:\*\*\s*([\w.]+)", text)
+    return f"{path.stem} (Version {version.group(1)})" if version else path.stem, parse_source_list(text)
 
 
 def load_profiles(path: Path) -> tuple[int, list[dict]]:

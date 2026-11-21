@@ -163,3 +163,52 @@ def test_canonical_url_strips_tracking():
 
 def run(settings, store, analyzer):
     return scan_module.run_scan(settings, store, analyzer=analyzer, sleep=lambda s: None)
+
+
+class Overloaded(Exception):
+    code = 503
+
+
+class FlakyInteractions(FakeInteractions):
+    """Fails with HTTP 503 on the given call numbers, answers normally otherwise."""
+    def __init__(self, fail_on):
+        super().__init__()
+        self.fail_on = set(fail_on)
+
+    def create(self, **kwargs):
+        self.calls += 1
+        if self.calls in self.fail_on:
+            raise Overloaded("model overloaded")
+        return SimpleNamespace(output_text=json.dumps(GOOD_JSON))
+
+
+def flaky_analyzer(fake, settings, pauses):
+    return GeminiAnalyzer(None, settings.gemini_model, client=SimpleNamespace(interactions=fake),
+                          sleep=pauses.append)
+
+
+def test_short_gemini_outage_gets_a_second_chance(env):
+    settings, store, _ = env
+    pauses = []
+    fake = FlakyInteractions(fail_on={2})               # 2nd request: 503, then fine again
+    r = run(settings, store, flaky_analyzer(fake, settings, pauses))
+    assert (r.analysed, r.pending, r.gemini_stopped, r.gemini_second_chances) == (3, 0, None, 1)
+    assert pauses == [60]                                # waited a minute once, then continued
+
+
+def test_lasting_outage_stops_after_the_second_chance(env):
+    settings, store, _ = env
+    pauses = []
+    fake = FlakyInteractions(fail_on={2, 3, 4, 5})
+    r = run(settings, store, flaky_analyzer(fake, settings, pauses))
+    assert r.analysed == 1 and r.pending == 2 and "503" in r.gemini_stopped
+    assert pauses == [60] and fake.calls == 3            # one retry, then stop: no hammering
+
+
+def test_quota_limit_gets_no_second_chance(env):
+    settings, store, _ = env
+    pauses = []
+    fake = FakeInteractions(fail_after=1, error=QuotaError("quota"))
+    r = run(settings, store, GeminiAnalyzer(None, settings.gemini_model,
+                                            client=SimpleNamespace(interactions=fake), sleep=pauses.append))
+    assert "429" in r.gemini_stopped and pauses == [] and fake.calls == 2

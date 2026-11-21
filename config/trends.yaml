@@ -1,0 +1,29 @@
+# Web search terms per radar trend (Trend Scouting). Names and descriptions come from the
+# reference file reference/Trend_Radar.md, which TrendScan only reads and never changes.
+#   <trend id>: Bing News query (English). "" = no search for this trend.
+# A trend in Trend_Radar.md without an entry here is still used to classify findings.
+
+search:
+  DI: '"decision intelligence"'
+  DSLM: '"domain-specific language model" OR "domain-specific LLM" OR "industry LLM"'
+  AIA: '"AI agents" OR "agentic AI"'
+  WM: '"world model" AI'
+  AIG: '"AI governance" OR "AI Act" compliance'
+  OD: '"open data" platform OR initiative'
+  BOAT: '"process orchestration" OR "intelligent automation" OR "business orchestration"'
+  DE: '"digital ethics" OR "AI ethics"'
+  CD: '"citizen developer" OR "low-code" OR "vibe coding"'
+  GIT: '"green IT" OR "data center energy" OR "sustainable computing"'
+  OF: '"open finance" OR FiDA'
+  NC: ''
+  DLT: '"distributed ledger" OR tokenization OR tokenisation'
+  PC: '"photonic computing" OR "optical computing" OR "photonic chip"'
+  HC: '"heterogeneous computing" OR chiplet OR "AI accelerator"'
+  QC: '"quantum computing" OR "quantum computer"'
+  XR: '"extended reality" OR "mixed reality" OR "augmented reality"'
+  DP: '"content provenance" OR C2PA OR watermarking AI'
+  SBOM: SBOM OR "software bill of materials"
+  CSCS: '"supply chain attack" OR "software supply chain" security'
+  PQC: '"post-quantum" OR "quantum-safe" cryptography'
+  EUDI: '"EUDI wallet" OR "digital identity wallet" OR "European Business Wallet"'
+  DS: '"digital sovereignty" OR "sovereign cloud" OR "sovereign AI"'
