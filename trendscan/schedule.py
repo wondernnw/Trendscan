@@ -1,13 +1,13 @@
 """Scheduled runs on macOS via launchd (the operating system's own scheduler). Three jobs:
 
-  collect   daily 09:00   python -m trendscan scan --scheduled --if-older-than 12    quiet collection, no email
+  collect   daily 09:00   python -m trendscan scan --scheduled --if-older-than 6     quiet collection, no email
   scouting  Fri 12:00     python -m trendscan scouting --scheduled --if-due         Trend Scouting report
   scanning  1st 12:00     python -m trendscan scanning --scheduled --if-due         Quellenscanning report
 
 `install` writes ~/Library/LaunchAgents/<label>.plist and loads it. If the Mac was asleep at the
 chosen time, launchd runs the job when it wakes up. If it was switched off, launchd skips the
 time; therefore every job also starts at login (RunAtLoad) and catches up: the collection runs
-if the last one is more than 12 hours old, a report if the last due report is missing.
+if the last one is more than 6 hours old, a report if the last due report is missing.
 Otherwise these login starts end immediately.
 
 The plist contains only paths. The API key stays in .env and is read when the scan starts.
@@ -27,7 +27,7 @@ from .config import DATA_DIR, PROJECT_ROOT
 
 LABEL = "local.trendscan.scan"     # the daily collection (name kept from the first version)
 JOBS = {
-    "collect": {"label": LABEL, "args": ["scan", "--scheduled", "--if-older-than", "12"], "title": "Daily collection"},
+    "collect": {"label": LABEL, "args": ["scan", "--scheduled", "--if-older-than", "6"], "title": "Daily collection"},
     "scouting": {"label": "local.trendscan.scouting", "args": ["scouting", "--scheduled", "--if-due"],
                  "title": "Trend Scouting"},
     "scanning": {"label": "local.trendscan.scanning", "args": ["scanning", "--scheduled", "--if-due"],

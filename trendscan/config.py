@@ -48,7 +48,7 @@ class Settings:
     profiles_file: Path = CONFIG_DIR / "trend_profiles.yaml"   # evidence pipeline only
     trends_file: Path = CONFIG_DIR / "trends.yaml"            # web search terms per trend id
     trend_radar_file: Path = REFERENCE_DIR / "Trend_Radar.md"
-    source_list_file: Path = REFERENCE_DIR / "Scanning_Sources_v1.0.md"
+    source_list_file: Path = REFERENCE_DIR / "Quellenportfolio_Tech_Trend_Scouting.md"
     # Email digest. "test" saves each digest to data/digests/ and sends nothing;
     # "smtp" sends it through the mail server below.
     email_mode: str = "test"
@@ -151,22 +151,77 @@ def load_trends(search_file: Path, radar_file: Path | None = None) -> tuple[str,
     return version, trends
 
 
+CADENCES = {   # cadence -> days without anything new after which a source looks suspiciously quiet
+    "daily": 14, "monthly": 75, "quarterly": 150, "semiannual": 270, "yearly": 450, "irregular": None}
+CADENCE_NAMES = {"daily": "laufend/täglich", "monthly": "monatlich", "quarterly": "quartalsweise",
+                 "semiannual": "halbjährlich", "yearly": "jährlich", "irregular": "unregelmäßig"}
+_CADENCE_WORDS = [("semiannual", r"halbjährlich|halbjaehrlich|semi-?annual"),
+                  ("quarterly", r"vierteljährlich|quartal|quarterly"),
+                  ("yearly", r"jährlich|jaehrlich|annual|yearly"),
+                  ("monthly", r"monatlich|monthly"),
+                  ("daily", r"täglich|taeglich|kontinuierlich|daily|continuous"),
+                  # "laufend" alone promises no calendar ("laufend, ohne festen Kalender"): irregular
+                  ("irregular", r"unregelmäßig|unregelmaessig|projektbezogen|meilenstein|fortlaufend|ohne festen|laufend")]
+
+
+def cadence_of(text: str) -> str:
+    """The first cadence named in a free-text description ("Hauptbericht jährlich; ergänzende Inhalte
+    laufend" -> yearly). Unknown -> irregular."""
+    text = (text or "").lower()
+    if re.search(r"täglich|taeglich|wöchentlich|woechentlich|kontinuierlich|daily|weekly", text):
+        return "daily"                       # "laufend, typischerweise täglich": daily wins; weekly shares
+                                             # the bucket (quiet for 14 days is suspicious for both)
+    found = [(m.start(), key) for key, rx in _CADENCE_WORDS if (m := re.search(rx, text))]
+    if not found:
+        return "irregular"
+    pos = min(f[0] for f in found)
+    for key, _ in _CADENCE_WORDS:            # at the same position, the more specific word wins (halbjährlich)
+        if (pos, key) in found:
+            return key
+    return "irregular"
+
+
+def list_no(value) -> str:
+    """'01', '1', 1 -> '1' (numbers of the source list are compared without leading zeros)."""
+    text = str(value or "").strip()
+    return str(int(text)) if text.isdigit() else text
+
+
 def parse_source_list(text: str) -> list[dict]:
-    """Entries of Scanning_Sources_vX.md: '### 01 · Name' followed by '- **URL:** …'."""
+    """Entries of the reference source list. Two formats:
+    - tables "| Nr. | Quelle | Nutzen | Zugang | Veröffentlichung | Priorität | Funktion |" (Quellenportfolio;
+      the column Funktion is optional and only documents the split, config/sources.yaml decides)
+    - sections "### 01 · Name" followed by "- **URL:** …" and "- **Prüfung:** …" (Scanning_Sources v1.0)."""
     entries = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.lstrip().startswith("|") and len(cells) >= 6 and cells[0].isdigit():
+            link = re.search(r"\[([^\]]+)\]\((https?://[^)]+)\)", cells[1])
+            name = (link.group(1) if link else cells[1]).strip()
+            extra = re.sub(r"\[[^\]]+\]\([^)]+\)", "", cells[1]).strip(" –-")
+            entries.append({"list_no": list_no(cells[0]), "name": name + (f" – {extra}" if extra else ""),
+                            "url": link.group(2) if link else "", "cadence_text": cells[4],
+                            "cadence": cadence_of(cells[4]), "priority": cells[5] or "Kern",
+                            "function": cells[6] if len(cells) > 6 else ""})
+    if entries:
+        return entries
     for m in re.finditer(r"^###\s+(\d+)\s*·\s*(.+?)\s*$(.*?)(?=^###\s|^##\s|\Z)", text, flags=re.M | re.S):
         url = re.search(r"\*\*URL:\*\*\s*(\S+)", m.group(3))
-        entries.append({"list_no": m.group(1), "name": m.group(2), "url": url.group(1) if url else ""})
+        check = re.search(r"\*\*Prüfung:\*\*\s*(.+)", m.group(3))
+        entries.append({"list_no": list_no(m.group(1)), "name": m.group(2), "url": url.group(1) if url else "",
+                        "cadence_text": check.group(1).strip() if check else "",
+                        "cadence": cadence_of(check.group(1) if check else ""), "priority": "Kern"})
     return entries
 
 
 def load_source_list(path: Path) -> tuple[str, list[dict]]:
-    """(title line, entries) of the reference source list; ("", []) if the file is missing."""
+    """(title, entries) of the reference source list; ("", []) if the file is missing."""
     if not path.exists():
         return "", []
     text = path.read_text(encoding="utf-8")
-    version = re.search(r"\*\*Version:\*\*\s*([\w.]+)", text)
-    return f"{path.stem} (Version {version.group(1)})" if version else path.stem, parse_source_list(text)
+    version = re.search(r"\*\*Version:\*\*\s*([\w.]+)|^Stand:\s*(.+?)\s*$", text, flags=re.M)
+    label = (version.group(1) or version.group(2)).strip() if version else ""
+    return f"{path.stem} ({label})" if label else path.stem, parse_source_list(text)
 
 
 def load_profiles(path: Path) -> tuple[int, list[dict]]:

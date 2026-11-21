@@ -96,7 +96,7 @@ with st.sidebar:
                 f"(full text: {settings.max_fulltext_per_scan})")
     with st.expander(f"Sources ({len(sources)})"):
         for s in sources:
-            st.markdown(f"- [{s['name']}]({s['url']}) · {s['kind']}")
+            st.markdown(f"- [{s['name']}]({s['url']}) · {s.get('kind', s.get('type', ''))}")
     with st.expander(f"Trend profiles (v{profiles_version}, fictional)"):
         for p in profiles:
             st.markdown(f"- **{p['name']}** · _{p.get('ring', '')}_  \n  {p['description'].strip()}")

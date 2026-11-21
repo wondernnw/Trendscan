@@ -2,8 +2,8 @@
 
 A reader: reports arrive on schedule (sidebar → Schedules); the app shows the latest report of the
 selected function, older reports, and the findings collected since.
-  Quellenscanning  the selected sources (reference/Scanning_Sources_v1.0.md), monthly report
-  Trend Scouting   free web search in the five technology areas, weekly report
+  Quellenscanning  reports, radars, journals of the source portfolio, monthly report
+  Trend Scouting   news portals of the source portfolio + free web search in five areas, weekly report
 
 This file only renders. All logic lives in the `trendscan` package.
 (The earlier evidence inbox is still available: TRENDSCAN_PIPELINE=evidence streamlit run app_evidence.py)
@@ -20,9 +20,10 @@ import streamlit as st
 
 from trendscan import schedule
 from trendscan.config import load_settings, load_trends, load_web_search
-from trendscan.radar import AREAS, MATURITY, MODE_NAMES, RELATIONS, SIGNALS, SOURCE_TYPES, RadarReport, mode_of
-from trendscan.report import (FILE_PREFIX, default_period, finding_date, in_period, list_reports, load_sources_all,
-                              needs_collection, wants_self_check)
+from trendscan.radar import (AREAS, MATURITY, MODE_NAMES, RELATIONS, SIGNALS, SOURCE_TYPES, RadarReport, belongs_to,
+                             relation_text)
+from trendscan.report import (FILE_PREFIX, default_period, delete_report, finding_date, in_period, list_reports, load_sources_all,
+                              needs_collection, search_reports, wants_self_check)
 from trendscan.runs import ScanBusy, report_from_dict, run_function
 from trendscan.storage import Store
 
@@ -50,7 +51,7 @@ def local_time(iso: str | None) -> str:
 
 JOB_PURPOSE = {
     "collect": "Collects new findings for both functions and classifies them. No report, no email. "
-               "Also at login, if the last collection is more than 12 hours old.",
+               "Also at login, if the last collection is more than 6 hours old.",
     "scouting": "Writes the Trend Scouting report for the last 7 days and emails it. "
                 "Also at login, if this week's report is missing (Mac was off).",
     "scanning": "Writes the Quellenscanning report for the previous month and emails it. "
@@ -113,6 +114,44 @@ def saved_reports(mode: str) -> list[Path]:
     return [p for p in list_reports(settings.reports_dir) if p.name.startswith(FILE_PREFIX[mode])]
 
 
+def forget_delete() -> None:
+    st.session_state.pop("delete_target", None)
+
+
+@st.dialog("Delete report", on_dismiss=forget_delete)
+def confirm_delete(path: Path, mode: str) -> None:
+    st.markdown(f"Delete the **{MODE_NAMES[mode]}** report of **Stichtag {stichtag(path):%d.%m.%Y}**?")
+    st.caption("The report and its finding list are deleted. The findings stay in TrendScan: the report can be "
+               "created again for the same period (the summary is then written anew).")
+    c1, c2 = st.columns(2)
+    if c1.button("Delete", type="primary", icon=":material/delete:", width="stretch", key="delete_yes"):
+        delete_report(path, settings.reports_dir)
+        forget_delete()
+        st.session_state.pop(f"pick_{mode}", None)
+        st.session_state["delete_msg"] = f"Report of Stichtag {stichtag(path):%d.%m.%Y} deleted."
+        st.rerun()
+    if c2.button("Cancel", width="stretch", key="delete_no"):
+        forget_delete()
+        st.rerun()
+
+
+def render_delete_report(mode: str) -> None:
+    """Admin: delete a saved report of the selected function (with confirmation)."""
+    st.markdown("**Delete a report**")
+    reports = saved_reports(mode)
+    if msg := st.session_state.pop("delete_msg", None):
+        st.success(msg)
+    if not reports:
+        st.caption("No saved reports.")
+        return
+    options = [str(p_) for p_ in reports]
+    shown = st.session_state.get(f"pick_{mode}")
+    pick = st.selectbox("Report to delete", options, index=options.index(shown) if shown in options else 0,
+                        format_func=lambda n: f"Stichtag {stichtag(Path(n)):%d.%m.%Y}", key=f"del_pick_{mode}")
+    st.button("Delete…", icon=":material/delete:", key=f"del_{mode}",
+              on_click=lambda: st.session_state.update(delete_target=(st.session_state[f"del_pick_{mode}"], mode)))
+
+
 FOLD = re.compile(r"<details>\s*<summary>(.*?)</summary>(.*?)</details>", re.S)
 
 
@@ -149,7 +188,8 @@ def render_special_report(mode: str) -> None:
                    + ("Takes 3–8 minutes." if needed else "Takes about 1 minute.")
                    + (" Includes the self-check for missed developments." if wants_self_check(mode, r_end) else ""))
         send = c2.checkbox("Send by email", value=False, key=f"send_{mode}")
-        target = settings.reports_dir / f"{FILE_PREFIX[mode]}_{r_end.isoformat()}.md"
+        name = f"{FILE_PREFIX[mode]}_{r_end.isoformat()}.md"
+        target = next((p for p in saved_reports(mode) if p.name == name), settings.reports_dir / str(r_end.year) / name)
         ok = True
         if target.exists():
             ok = c2.checkbox(f"Replace the existing {target.name}", key=f"replace_{mode}")
@@ -164,7 +204,7 @@ def render_special_report(mode: str) -> None:
                                    "the report; create it again later for the summary.")
                     if sent:
                         st.success(f"Email: {sent}")
-                    st.session_state[f"report_{mode}"] = Path(md_path).name     # show the new report
+                    st.session_state[f"report_{mode}"] = str(md_path)            # show the new report
                     st.rerun()
                 except ScanBusy:
                     status.update(label="Another scan is running; try again in a few minutes", state="error")
@@ -174,36 +214,47 @@ def render_special_report(mode: str) -> None:
 with st.sidebar:
     st.title("🔭 TrendScan")
     mode = st.radio("Function", ["scanning", "scouting"], format_func=lambda m: MODE_NAMES[m], horizontal=True)
-    st.caption("Selected sources: new publications, versions and updates." if mode == "scanning" else
-               "Free web search in Data & AI, Digital Transformation, Finanztechnologien, DLT and Cybersecurity.")
+    st.caption("Reports, radars, journals and institutions of the source portfolio: new publications, editions "
+               "and updates." if mode == "scanning" else
+               "News portals of the source portfolio and free web search in Data & AI, Digital Transformation, "
+               "Finanztechnologien, DLT and Cybersecurity.")
 
     render_schedules()
 
     st.divider()
-    st.markdown(f"**Gemini model:** `{settings.gemini_model}`  \n**API key:** "
-                + ("✅ set" if settings.gemini_configured else "❌ not set — findings stay unclassified"))
-    mail = ("test mode (saved, not sent)" if settings.email_mode == "test"
-            else f"to {', '.join(settings.email_to) or '⚠️ no recipient set'}")
-    st.caption(f"📧 Reports by email: {mail}")
-    with st.expander(f"Trend radar ({len(trends)})"):
-        for t in trends:
-            st.markdown(f"- **{t['id']}** · {t['name']}" + (" · _not defined yet_" if t.get("undefined") else ""))
+    with st.expander("⚙️ Admin"):
+        st.markdown(f"**Gemini model:** `{settings.gemini_model}`  \n**API key:** "
+                    + ("✅ set" if settings.gemini_configured else "❌ not set — findings stay unclassified"))
+        mail = ("test mode (saved, not sent)" if settings.email_mode == "test"
+                else f"to {', '.join(settings.email_to) or '⚠️ no recipient set'}")
+        st.markdown(f"**Reports by email:** {mail}")
+        st.markdown(f"**Trend radar ({len(trends)}):** " + ", ".join(
+            t["id"] + (" (not defined yet)" if t.get("undefined") else "") for t in trends))
         st.caption("Reference: reference/Trend_Radar.md (read only). Search terms: config/trends.yaml.")
-    with st.expander("Sources" if mode == "scanning" else "Search setup"):
         if mode == "scanning":
-            for s in [s for s in all_sources if s.get("mode") == "scanning" and s.get("enabled", True)]:
-                st.markdown(f"- {s.get('list_no', '–')} · [{s['name']}]({s['url']})")
-            st.caption("Reference: reference/Scanning_Sources_v1.0.md. Technical setup: config/sources.yaml.")
+            st.markdown("**Sources:**  \n" + "  \n".join(
+                f"{s.get('list_no', '–')} · [{s['name']}]({s['url']})"
+                for s in all_sources if s.get("mode") in ("scanning", "both") and s.get("enabled", True)))
+            st.caption(f"Reference: {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
         else:
             bing = web.get("bing") or {}
             st.markdown(f"**Bing News**, last {bing.get('days', 7)} days, {len(web.get('quality_domains') or [])} "
                         "quality sites:  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
                         + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries\n"
                         + f"- open: {len(bing.get('open_queries', []))} queries")
-            st.markdown("**Feeds:** " + ", ".join(s["name"] for s in all_sources
-                                                  if s.get("mode") == "scouting" and s.get("enabled", True))
-                        + "  \n**Hacker News** top stories")
+            st.markdown("**News portals and feeds:**  \n" + "  \n".join(
+                f"{s.get('list_no', '+')} · [{s['name']}]({s['url']})" for s in all_sources
+                if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
+            st.caption("No. = source portfolio; + = additional feed of TrendScan.")
+        st.divider()
+        render_delete_report(mode)
 
+
+if target := st.session_state.get("delete_target"):      # opened in Admin; kept until Delete, Cancel or close
+    if Path(target[0]).exists():
+        confirm_delete(Path(target[0]), target[1])
+    else:
+        forget_delete()
 
 if settings.pipeline != "radar":
     st.info("TRENDSCAN_PIPELINE is set to 'evidence'. Open the evidence inbox with `streamlit run app_evidence.py`.")
@@ -244,9 +295,7 @@ def render_card(r: dict) -> None:
             if r["summary"]:
                 st.write(md(r["summary"][:400]))
             return
-        chips = [f"**{RELATIONS[f['relation']]}**"]
-        if f["trend_ids"]:
-            chips.append(", ".join(f"`{t}` {trend_names.get(t, '')}" for t in f["trend_ids"]))
+        chips = [f"**{relation_text(f['relation'], f['trend_ids'], trend_names)}**"]
         if f["label"]:
             chips.append(f"_{md(f['label'])}_")
         chips.append("🔥" * f["novelty"])
@@ -307,19 +356,49 @@ if not saved:
         st.warning(f"No {MODE_NAMES[mode]} report yet, and the automatic report is switched off. Turn it on in the "
                    "sidebar under ⏰ Schedules, or create a report below.")
 else:
-    names = [p.name for p in saved]
-    wanted = st.session_state.pop(f"report_{mode}", None)
-    choice = st.selectbox("Report", names, index=names.index(wanted) if wanted in names else 0, key=f"pick_{mode}",
+    # Search across all reports of this function; "Open" shows the report below.
+    query = st.text_input("🔍 Search in all reports", key=f"search_{mode}",
+                          placeholder="e.g. Tokenisation, Agent Trust, World Models")
+    if query.strip():
+        hits = search_reports(settings.reports_dir, mode, query)
+        st.caption(f"{len(hits)} report(s) mention „{md(query.strip())}“" + (" (showing 20)" if len(hits) > 20 else ""))
+        for h in hits[:20]:
+            with st.container(border=True):
+                c1, c2 = st.columns([5, 1])
+                c1.markdown(f"**Stichtag {h.stichtag:%d.%m.%Y}** · {h.count} hit(s)  \n"
+                            + "  \n".join(f"_{md(x)}_" for x in h.snippets))
+                if c2.button("Open", key=f"open_{h.path}", width="stretch"):
+                    st.session_state[f"report_{mode}"] = str(h.path)
+                    st.rerun()
+
+    # Choose: year, then report (newest first; the latest is preselected)
+    by_year: dict[int, list[Path]] = {}
+    for p_ in saved:
+        by_year.setdefault(stichtag(p_).year, []).append(p_)
+    years = sorted(by_year, reverse=True)
+    if wanted := st.session_state.pop(f"report_{mode}", None):      # a new report, or "Open" in the search
+        st.session_state[f"year_{mode}"] = stichtag(Path(wanted)).year
+        st.session_state[f"pick_{mode}"] = wanted
+    if st.session_state.get(f"year_{mode}") not in years:          # e.g. the last report of a year was deleted
+        st.session_state[f"year_{mode}"] = years[0]
+    y1, y2 = st.columns([1, 3])
+    year = y1.selectbox("Year", years, key=f"year_{mode}")
+    options = [str(p_) for p_ in by_year[year]]
+    if st.session_state.get(f"pick_{mode}") not in options:
+        st.session_state[f"pick_{mode}"] = options[0]
+    latest = str(saved[0])
+    choice = y2.selectbox("Report", options, key=f"pick_{mode}",
                           format_func=lambda n: f"Stichtag {stichtag(Path(n)):%d.%m.%Y}"
-                                                + (" · latest" if n == names[0] else ""))
-    path = settings.reports_dir / choice
+                                                + (" · latest" if n == latest else ""))
+    path = Path(choice)
     text = path.read_text(encoding="utf-8")
     csv_file = path.with_name(f"Fundliste_{path.stem}.csv")
     d1, d2, d3 = st.columns([1, 1, 2])
-    d1.download_button("⬇️ Report (.md)", text, file_name=path.name, mime="text/markdown", key=f"dl_{mode}",
+    day = f"{stichtag(path):%d.%m.%Y}"
+    d1.download_button(f"⬇️ Report {day} (.md)", text, file_name=path.name, mime="text/markdown", key=f"dl_{mode}",
                        width="stretch")
     if csv_file.exists():
-        d2.download_button("⬇️ Finding list (.csv)", csv_file.read_bytes(), file_name=csv_file.name,
+        d2.download_button(f"⬇️ Finding list {day} (.csv)", csv_file.read_bytes(), file_name=csv_file.name,
                            mime="text/csv", key=f"dlc_{mode}", width="stretch")
     d3.caption(f"File: `{path}`")
     with st.container(height=650, border=True):
@@ -349,7 +428,7 @@ areas = f2.multiselect("Technology area", list(AREAS), format_func=AREAS.get)
 relevance = f3.multiselect("Relevance hoch/mittel", ["Finanzmärkte", "Zentralbanken"])
 query = f4.text_input("Search title / text")
 
-rows = [r for r in store.radar_inbox() if mode_of(r, sources_by_id) == mode]
+rows = [r for r in store.radar_inbox() if belongs_to(r, mode, sources_by_id)]
 shown = []
 for r in rows:
     f = r["radar"] if relation(r) else {}
@@ -375,12 +454,15 @@ def render_all(key: str) -> None:
 
 
 if mode == "scanning":
-    tabs = st.tabs([f"📚 New publications ({len(relevant)})", f"🌱 Trend signals ({len(signals)})",
+    tabs = st.tabs([f"📚 New publications ({len(relevant)})", f"🌱 Possible trend signals ({len(signals)})",
                     f"🗂 All ({len(shown)})"])
     with tabs[0]:
         st.caption("Relevant new publications, grouped by source; 🔁 marks new versions and updates.")
         groups: dict[str, list[dict]] = {}
-        for r in sorted(relevant, key=lambda r: str(sources_by_id.get(r["source_id"], {}).get("list_no", "99"))):
+        def no_key(r):
+            no = str(sources_by_id.get(r["source_id"], {}).get("list_no", ""))
+            return (0, int(no)) if no.isdigit() else (1, 0)
+        for r in sorted(relevant, key=no_key):
             s_ = sources_by_id.get(r["source_id"], {})
             groups.setdefault(f"{s_.get('list_no', '–')} · {s_.get('name', r['source_name'])}", []).append(r)
         if not groups:
@@ -389,14 +471,16 @@ if mode == "scanning":
             with st.expander(f"{name} — {len(items)}"):
                 render_list(items, "")
     with tabs[1]:
-        st.caption("New trends (🌱), subtrends (🌿) and supertrends (🌳) found in the selected sources.")
+        st.caption("No relation to radar trends yet (🌱), new aspect of a radar trend (🌿), connects several (🌳). "
+                   "Whether it belongs on the radar is the team's decision.")
         render_list(signals, "No new trend signals in this period.")
     with tabs[2]:
         render_all("scanning")
 else:
-    tabs = st.tabs([f"🌱 Trend candidates ({len(signals)})", "🧭 By area", f"🗂 All ({len(shown)})"])
+    tabs = st.tabs([f"🌱 Possible trend signals ({len(signals)})", "🧭 By area", f"🗂 All ({len(shown)})"])
     with tabs[0]:
-        st.caption("New trends (🌱), subtrends (🌿) and supertrends (🌳), most novel first.")
+        st.caption("No relation to radar trends yet (🌱), new aspect of a radar trend (🌿), connects several (🌳); "
+                   "most novel first. Whether it belongs on the radar is the team's decision.")
         render_list(signals, "No trend candidates in this period.")
     with tabs[1]:
         for key, name in AREAS.items():

@@ -1,43 +1,451 @@
 # Where TrendScan looks. Add, remove or disable entries here; no code change needed.
-# Based on "Scanning Sources – Technology Scouting" v1.0 (06.11.2026), entries 01–15.
 #
-# Two functions (see reference/Scanning_Sources_v1.0.md and the project instructions):
-#   Quellenscanning (mode: scanning)  only the sources of the source list, entries 01–15
-#   Trend Scouting  (mode: scouting)  free web search in the 5 technology areas, plus the
-#                                     additional tech feeds marked "Ergänzung TrendScan"
+# Both functions use the sources of the reference list
+#   reference/Quellenportfolio_Tech_Trend_Scouting.md
+# (no. 1–31, incl. the team additions in section 8), split by the kind of source as documented in its
+# column "Funktion" (tests/test_portfolio.py checks that both agree):
+#   mode: scouting   news streams (portals, blogs, daily papers): weekly Trend Scouting, together with
+#                    the web search below and the feeds marked "Ergänzung TrendScan"
+#   mode: scanning   rarely published reports, radars, journals, institutions: monthly Quellenscanning
+#   mode: both       counted for both functions
+# A source with news and big reports (e.g. Finextra, Google, InfoQ, NIST) has one entry per part with
+# the same list_no: the news in scouting, the reports in scanning.
 #
-#   1. sources:     each entry is read in one of three ways (type):
-#        rss     an RSS/Atom feed
-#        arxiv   the arXiv API with a targeted search (arXiv's official API for programs)
-#        watch   no feed: TrendScan opens the overview page and reports links to NEW
-#                publications (links that match `link_pattern` and were not there before).
-#                `track_updates: true`: known publication pages are re-read weekly; a substantial
-#                change of their text is reported as an update ("Aktualisiert: …").
-#                `probe` (optional): an address with {year}; TrendScan checks whether this
-#                year's or next year's edition exists, for sites whose overview page lags behind.
-#   2. web_search:  free web search per radar trend (config/trends.yaml) plus open queries.
-#   3. Hacker News: the front page of news.ycombinator.com as a "what is hot" signal.
+# The scan rhythm is the same for all sources: every source is checked daily, and only what is new
+# is reported. A source publishing yearly is therefore found on the day it publishes. The cadence of
+# each source (from the reference list, or `cadence:` here) is used for the reports: an expected
+# quiet source is not a gap, and a source that stays quiet much longer than its cadence is flagged.
 #
-# Fields:  id (never rename once data exists) · mode: scanning | scouting · name · type · url · publisher (optional)
-#          kind: news | paper | report · max_items · origin: Bestand | Ergänzung | Ergänzung TrendScan
-#          list_no: number in the source list · enabled: false = skip without deleting
+# Fields: id (never rename once data exists) · list_no · mode · name · type · url · publisher
+#         kind: news | paper | report · max_items · priority: Kern | Vertiefung · cadence (additions only)
+# Types:  rss          RSS/Atom feed
+#         arxiv        arXiv API search
+#         watch        overview page without feed: new links matching `link_pattern` are new publications;
+#                      `probe` checks an address with {year}; `track_updates` re-reads known publications weekly;
+#                      `new_edition: true`: every new link is a new edition (never classified as not relevant)
+#         hackernews   Hacker News front page (Algolia API), stories with at least `min_points`
+#         hf_daily     Hugging Face Daily Papers (API), the `max_items` papers with most upvotes
+#         manual       cannot be read automatically (access refused or forbidden by robots.txt):
+#                      listed in the report as "manuell prüfen"
+# Vertiefung sources are checked daily too; in the report their individual papers are listed
+# separately (folded), only new issues/editions appear among the main publications.
 # robots.txt is respected for every page TrendScan opens.
 
 sources:
-  # ---------- 1. Zentralbank- und Finanzsektor-Innovationen ----------
-  - id: bis-innovation-hub
+  # ---------- 1. Sektorübergreifende Entdeckungs- und Nachrichtenquellen ----------
+  - id: mit-tr
+    list_no: "1"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: MIT Technology Review
+    type: rss
+    url: https://www.technologyreview.com/feed/
+    publisher: MIT Technology Review
+    kind: news
+    max_items: 10
+
+  - id: ieee-spectrum
+    list_no: "2"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: IEEE Spectrum
+    type: rss
+    url: https://spectrum.ieee.org/feeds/feed.rss
+    publisher: IEEE Spectrum
+    kind: news
+    max_items: 30
+
+  - id: heise
+    list_no: "3"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: heise online – Top-News
+    type: rss
+    url: https://www.heise.de/rss/heise-top-atom.xml
+    publisher: heise online
+    kind: news
+    max_items: 60             # the whole top feed (about 2–3 days)
+
+  - id: heise-security
+    list_no: "3"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: heise online – Security
+    type: rss
+    url: https://www.heise.de/security/rss/news-atom.xml
+    publisher: heise Security
+    kind: news
+    max_items: 20
+
+  - id: heise-developer
+    list_no: "3"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: heise online – Developer
+    type: rss
+    url: https://www.heise.de/developer/rss/news-atom.xml
+    publisher: heise Developer
+    kind: news
+    max_items: 20
+
+  - id: hackernews
+    list_no: "4"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: Hacker News (Top)
+    type: hackernews
+    url: https://news.ycombinator.com/
+    kind: news
+    min_points: 150           # only stories the community voted up strongly
+    max_items: 20
+
+  # ---------- 2. Data & AI ----------
+  - id: stanford-ai-index
+    list_no: "5"
     mode: scanning
-    list_no: "01"
+    name: Stanford HAI – AI Index
+    type: watch
+    new_edition: true        # every new link here is a new edition (proceedings, radar, annual report)
+    url: https://hai.stanford.edu/ai-index
+    link_pattern: '^https://hai\.stanford\.edu/ai-index/\d{4}-ai-index-report$'
+    probe: https://hai.stanford.edu/ai-index/{year}-ai-index-report
+    track_updates: true
+    publisher: Stanford HAI
+    kind: report
+    max_items: 5
+
+  - id: epoch-ai
+    list_no: "6"
+    mode: scanning
+    name: Epoch AI – Publications
+    type: watch
+    url: https://epoch.ai/publications
+    link_pattern: '^https://epoch\.ai/(publications|data-insights)/[a-z0-9-]+$'
+    publisher: Epoch AI
+    kind: report
+    max_items: 10
+
+  - id: hf-daily-papers
+    list_no: "7"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: Hugging Face – Daily Papers
+    type: hf_daily
+    url: https://huggingface.co/papers
+    kind: paper
+    max_items: 20             # the papers with most upvotes (community pre-selection)
+
+  - id: jmlr
+    list_no: "8"
+    mode: scanning
+    name: Journal of Machine Learning Research (JMLR)
+    type: rss
+    url: https://jmlr.org/jmlr.xml
+    publisher: JMLR
+    kind: paper
+    max_items: 20
+
+  - id: neurips
+    list_no: "9"
+    mode: scanning
+    name: NeurIPS – Proceedings
+    type: watch
+    new_edition: true        # every new link here is a new edition (proceedings, radar, annual report)
+    url: https://papers.nips.cc/
+    link_pattern: '^https://papers\.nips\.cc/paper_files/paper/\d{4}$'
+    publisher: NeurIPS
+    kind: paper
+    max_items: 3
+
+  # ---------- 3. Finanztechnologie ----------
+  - id: bis-innovation-hub
+    list_no: "10"
+    mode: scanning
     name: BIS Innovation Hub – Projekte
     type: watch
-    track_updates: true     # re-read known publication pages weekly: substantial updates become findings
     url: https://www.bis.org/about/innovation-hub/projects
     link_pattern: '^https://www\.bis\.org/project/[a-z0-9-]+$'
+    track_updates: true
     publisher: BIS Innovation Hub
     kind: report
     max_items: 10
-    origin: Bestand
+    note: Die Publikationsseite lädt ihre Inhalte per JavaScript; geprüft wird die Projektseite.
 
+  - id: ecb-digital-euro
+    list_no: "11"
+    mode: scanning
+    name: EZB – Digitaler Euro
+    type: watch
+    url: https://www.ecb.europa.eu/euro/digital_euro/html/index.en.html
+    link_pattern: '^https://www\.ecb\.europa\.eu/euro/digital_euro/(progress|timeline)(/[a-z]+)?/html/index\.en\.html$'
+    track_updates: true       # new progress reports and milestones change these pages
+    publisher: European Central Bank (ECB)
+    kind: report
+    max_items: 5
+
+  - id: imf-fintech-notes
+    list_no: "12"
+    mode: scanning
+    name: IMF – Fintech Notes
+    type: manual
+    url: https://www.imf.org/en/publications/fintech-notes
+    reason: Die Website verweigert automatisierte Zugriffe (HTTP 403).
+
+  - id: finextra
+    list_no: "13"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: Finextra – Fintech news
+    type: rss
+    url: https://www.finextra.com/rss/headlines.aspx
+    publisher: Finextra
+    kind: news
+    max_items: 30
+
+  - id: finextra-research
+    list_no: "13"
+    mode: scanning            # the research reports; the news run in Trend Scouting
+    name: Finextra – Research
+    type: watch
+    url: https://www.finextra.com/research
+    link_pattern: '^https://www\.finextra\.com/researcharticle/\d+/[a-z0-9-]+$'
+    publisher: Finextra
+    kind: report
+    max_items: 10
+
+  - id: financial-innovation
+    list_no: "14"
+    mode: scanning
+    name: Financial Innovation (SpringerOpen)
+    type: manual
+    url: https://jfin-swufe.springeropen.com/
+    reason: robots.txt der Website erlaubt keinen automatisierten Zugriff.
+
+  # ---------- 4. Cybersecurity ----------
+  - id: enisa
+    list_no: "15"
+    mode: scanning
+    name: ENISA – Publications (inkl. Threat Landscape)
+    type: watch
+    url: https://www.enisa.europa.eu/publications
+    link_pattern: '^https://www\.enisa\.europa\.eu/publications/[a-z0-9-]+$'
+    probe: https://www.enisa.europa.eu/publications/enisa-threat-landscape-{year}
+    track_updates: true
+    publisher: ENISA
+    kind: report
+    max_items: 10
+
+  - id: bsi-lage
+    list_no: "16"
+    mode: scanning
+    name: BSI – Lageberichte und Lagebilder
+    type: watch
+    url: https://www.bsi.bund.de/DE/Themen/Unternehmen-und-Organisationen/Cyber-Sicherheitslage/Lageberichte/lageberichte_node.html
+    # The reports have fixed addresses; a new edition shows up as a substantial change of their text.
+    link_pattern: '^https://www\.bsi\.bund\.de/DE/(Service-Navi/Publikationen/(Lagebericht|Deutsch-franzoesisch|DVS-Bericht)/[a-z-]+_node\.html|Themen/Unternehmen-und-Organisationen/Cyber-Sicherheitslage/Lageberichte/(Monatsbericht_Lage-Cybernation/Monatsberichte_Lage|Cyber-Sicherheitsumfrage/cyber-sicherheitsumfrage)_node\.html)$'
+    track_updates: true
+    publisher: BSI
+    kind: report
+    max_items: 5
+
+  - id: google-threat-intel
+    list_no: "17"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: Google Threat Intelligence / Mandiant
+    type: rss
+    url: https://cloudblog.withgoogle.com/topics/threat-intelligence/rss/
+    publisher: Google Threat Intelligence
+    kind: report
+    max_items: 20
+
+  - id: google-m-trends
+    list_no: "17"
+    mode: scanning            # the yearly M-Trends report; the blog runs in Trend Scouting
+    name: Google Threat Intelligence – M-Trends
+    type: watch
+    new_edition: true        # every new link here is a new edition (proceedings, radar, annual report)
+    url: https://cloud.google.com/security/resources/m-trends
+    # the report page links the announcement of each edition ("Announcing M-Trends 2026 …")
+    link_pattern: '^https://security\.googlecloudcommunity\.com/[a-z0-9-]+/announcing-m-trends-\d{4}[a-z0-9-]*$'
+    publisher: Google Threat Intelligence
+    kind: report
+    max_items: 2
+
+  - id: usenix-security
+    list_no: "18"
+    mode: scanning
+    name: USENIX Security Symposium
+    type: watch
+    new_edition: true        # every new link here is a new edition (proceedings, radar, annual report)
+    url: https://www.usenix.org/conferences
+    link_pattern: '^https://www\.usenix\.org/conference/usenixsecurity\d+$'
+    publisher: USENIX
+    kind: paper
+    max_items: 3
+
+  # ---------- 5. Disruptive Technologien ----------
+  - id: wef-top10
+    list_no: "19"
+    mode: scanning
+    name: World Economic Forum – Top 10 Emerging Technologies
+    type: manual
+    url: https://www.weforum.org/publications/top-10-emerging-technologies
+    reason: Die Website verweigert automatisierte Zugriffe (HTTP 403).
+
+  - id: nature-electronics
+    list_no: "20"
+    mode: scanning
+    name: Nature Electronics
+    type: rss
+    url: https://www.nature.com/natelectron.rss
+    publisher: Nature Electronics
+    kind: paper
+    max_items: 20
+
+  # ---------- 6. Digital Transformation ----------
+  - id: thoughtworks-radar
+    list_no: "21"
+    mode: scanning
+    name: Thoughtworks – Technology Radar
+    type: watch
+    new_edition: true        # every new link here is a new edition (proceedings, radar, annual report)
+    url: https://www.thoughtworks.com/en-de/radar
+    link_pattern: '^https://www\.thoughtworks\.com/content/dam/thoughtworks/documents/radar/\d{4}/\d{2}/tr_technology_radar_vol_\d+_en\.pdf$'
+    publisher: Thoughtworks
+    kind: report
+    max_items: 2
+
+  - id: infoq
+    list_no: "22"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: InfoQ
+    type: rss
+    url: https://feed.infoq.com/
+    publisher: InfoQ
+    kind: news
+    max_items: 20
+
+  - id: infoq-trends
+    list_no: "22"
+    mode: scanning            # the Trends Reports; the news run in Trend Scouting
+    name: InfoQ – Trends Reports
+    type: rss
+    url: https://feed.infoq.com/InfoQ-trends-report/articles/
+    publisher: InfoQ
+    kind: report
+    max_items: 10
+
+  - id: mckinsey
+    list_no: "23"
+    mode: scanning
+    name: McKinsey – Insights (inkl. Technology Trends Outlook)
+    type: rss                 # the website refuses automated access; the insights feed works
+    url: https://www.mckinsey.com/insights/rss
+    publisher: McKinsey & Company
+    kind: report
+    max_items: 20
+
+  - id: misq
+    list_no: "24"
+    mode: scanning
+    name: MIS Quarterly (MISQ)
+    type: manual
+    url: https://misq.umn.edu/misq
+    reason: Die Website verweigert automatisierte Zugriffe (HTTP 403).
+
+  # ---------- 7. Wissenschaftliche Querschnittsquelle ----------
+  - id: acm-csur
+    list_no: "25"
+    mode: scanning
+    name: ACM Computing Surveys
+    type: manual
+    url: https://dl.acm.org/journal/csur
+    reason: robots.txt der ACM Digital Library erlaubt keinen automatisierten Zugriff.
+
+  # ---------- Ergänzungen des Teams (Quellenportfolio Abschnitt 8, Nr. 26–31) ----------
+  # cadence/priority here are only a fallback; the reference list is used when it has the entry
+  - id: munichre-radar
+    list_no: "26"
+    mode: scanning
+    name: Munich Re – Tech Trend Radar
+    type: watch
+    new_edition: true        # every new link here is a new edition (proceedings, radar, annual report)
+    url: https://www.munichre.com/en/company/innovation.html
+    link_pattern: '^https://www\.munichre\.com/en/company/innovation/tech-trend-radar-\d{4}\.html$'
+    probe: https://www.munichre.com/en/company/innovation/tech-trend-radar-{year}.html
+    track_updates: true
+    publisher: Munich Re
+    kind: report
+    max_items: 3
+    cadence: Jährlich.
+    priority: Kern
+
+  - id: nist-news
+    list_no: "27"
+    mode: scouting            # news stream: weekly Trend Scouting
+    name: NIST – News
+    type: rss
+    url: https://www.nist.gov/news-events/news/rss.xml
+    publisher: NIST
+    kind: news
+    max_items: 10
+    cadence: Mehrmals wöchentlich, typischerweise täglich.
+    priority: Kern
+
+  - id: nist-publications
+    list_no: "27"
+    mode: scanning
+    name: NIST – Publications
+    type: watch
+    url: https://www.nist.gov/publications
+    link_pattern: '^https://www\.nist\.gov/publications/(?!search)[a-z0-9-]+$'
+    publisher: NIST
+    kind: paper
+    max_items: 10
+
+  - id: sprind
+    list_no: "28"
+    mode: scanning
+    name: SPRIND – Projekte
+    type: watch
+    url: https://www.sprind.org/projekte
+    link_pattern: '^https://www\.sprind\.org/taten/projekte/[a-z0-9-]+$'
+    publisher: SPRIND
+    kind: report
+    max_items: 5
+    cadence: Projektbezogen, unregelmäßig.
+    priority: Kern
+
+  - id: gesda
+    list_no: "29"
+    mode: scanning
+    name: GESDA – Science Breakthrough Radar (News-Feed)
+    type: rss
+    url: https://www.gesda.global/feed/
+    publisher: GESDA
+    kind: report
+    max_items: 10
+    cadence: Radar jährlich; Nachrichten unregelmäßig.
+    priority: Kern
+    note: radar.gesda.global ist eine JavaScript-Anwendung ohne lesbare Links; neue Radar-Ausgaben werden über den GESDA-News-Feed angekündigt.
+
+  - id: bankinghub
+    list_no: "30"
+    mode: scanning
+    name: BankingHub – Innovation & Digital
+    type: rss
+    url: https://bankinghub.de/innovation-digital/feed
+    publisher: BankingHub
+    kind: news
+    max_items: 10
+    cadence: Mehrmals monatlich.
+    priority: Kern
+
+  - id: ecb-publications       # id unchanged: findings collected before keep their source
+    list_no: "31"
+    mode: scanning
+    name: EZB – Publikationen (u. a. Financial Stability Review, Occasional Papers)
+    type: rss
+    url: https://www.ecb.europa.eu/rss/pub.html
+    publisher: European Central Bank (ECB)
+    kind: report
+    max_items: 30
+    cadence: Mehrmals wöchentlich; Financial Stability Review halbjährlich.
+    priority: Kern
+
+  # ---------- Ergänzungen TrendScan für Trend Scouting ----------
   - id: bis-publications       # BIS/FSI papers, including BIS Innovation Hub publications
     mode: scouting
     name: BIS and FSI publications
@@ -46,227 +454,6 @@ sources:
     publisher: Bank for International Settlements (BIS)
     kind: report
     max_items: 10
-    origin: Ergänzung TrendScan
-
-  - id: bankinghub
-    mode: scanning
-    list_no: "02"
-    name: BankingHub – Aktuelle Artikel
-    type: rss
-    url: https://bankinghub.de/feed
-    publisher: BankingHub
-    kind: news
-    max_items: 10
-    origin: Bestand
-
-  - id: ecb-publications
-    mode: scanning
-    list_no: "03"
-    name: EZB – Publikationen
-    type: rss
-    url: https://www.ecb.europa.eu/rss/pub.html
-    publisher: European Central Bank (ECB)
-    kind: report
-    max_items: 10
-    origin: Ergänzung
-
-  # ---------- 2. Technologie- und Innovationsberichte / Trendradare ----------
-  - id: stanford-ai-index
-    mode: scanning
-    list_no: "04"
-    name: Stanford HAI – AI Index
-    type: watch
-    track_updates: true     # re-read known publication pages weekly: substantial updates become findings
-    url: https://hai.stanford.edu/ai-index
-    link_pattern: '^https://hai\.stanford\.edu/ai-index/\d{4}-ai-index-report$'
-    probe: https://hai.stanford.edu/ai-index/{year}-ai-index-report
-    publisher: Stanford HAI
-    kind: report
-    max_items: 5
-    origin: Bestand
-
-  - id: mckinsey
-    mode: scanning
-    list_no: "05"
-    name: McKinsey – Insights (Technology Trends Outlook)
-    type: rss                 # the website refuses automated access; the insights feed works
-    url: https://www.mckinsey.com/insights/rss
-    publisher: McKinsey & Company
-    kind: report
-    max_items: 15
-    origin: Bestand
-
-  - id: munichre-radar
-    mode: scanning
-    list_no: "06"
-    name: Munich Re – Tech Trend Radar
-    type: watch
-    track_updates: true     # re-read known publication pages weekly: substantial updates become findings
-    url: https://www.munichre.com/en/company/innovation.html
-    link_pattern: '^https://www\.munichre\.com/en/company/innovation/tech-trend-radar-\d{4}\.html$'
-    probe: https://www.munichre.com/en/company/innovation/tech-trend-radar-{year}.html
-    publisher: Munich Re
-    kind: report
-    max_items: 3
-    origin: Bestand
-
-  - id: gesda
-    mode: scanning
-    list_no: "07"
-    name: GESDA – Science Breakthrough Radar
-    type: rss
-    url: https://www.gesda.global/feed/
-    publisher: GESDA
-    kind: report
-    max_items: 5
-    origin: Bestand
-
-  - id: ec-foresight
-    mode: scanning
-    list_no: "08"
-    name: Europäische Kommission – Strategic Foresight
-    type: watch
-    track_updates: true     # re-read known publication pages weekly: substantial updates become findings
-    url: https://commission.europa.eu/strategy-and-policy/strategic-foresight_en
-    link_pattern: '^https://commission\.europa\.eu/strategy-and-policy/strategic-foresight/[a-z0-9-]+_en$'
-    publisher: European Commission
-    kind: report
-    max_items: 5
-    origin: Bestand
-
-  - id: jrc
-    mode: scanning
-    list_no: "09"
-    name: Joint Research Centre (JRC) – News
-    type: rss
-    url: https://joint-research-centre.ec.europa.eu/node/2/rss_en
-    publisher: European Commission – Joint Research Centre
-    kind: report
-    max_items: 10
-    origin: Ergänzung
-
-  # ---------- 3. Laufende Technologie-News und Innovationssignale ----------
-  - id: heise
-    mode: scanning
-    list_no: "10"
-    name: heise online – Top-News
-    type: rss
-    url: https://www.heise.de/rss/heise-top-atom.xml
-    publisher: heise online
-    kind: news
-    max_items: 60             # the whole top feed (about 2–3 days): a missed daily run loses nothing
-    origin: Bestand
-
-  - id: mit-tr
-    mode: scanning
-    list_no: "11"
-    name: MIT Technology Review
-    type: rss
-    url: https://www.technologyreview.com/feed/
-    publisher: MIT Technology Review
-    kind: news
-    max_items: 10
-    origin: Bestand
-
-  - id: sprind
-    mode: scanning
-    list_no: "12"
-    name: SPRIND – Projekte
-    type: watch
-    url: https://www.sprind.org/projekte
-    link_pattern: '^https://www\.sprind\.org/taten/projekte/[a-z0-9-]+$'
-    publisher: SPRIND
-    kind: report
-    max_items: 5
-    origin: Bestand
-
-  # ---------- 4. Technische Primärquellen, Sicherheit und Forschung ----------
-  - id: enisa
-    mode: scanning
-    list_no: "13"
-    name: ENISA – Publications
-    type: watch
-    track_updates: true     # re-read known publication pages weekly: substantial updates become findings
-    url: https://www.enisa.europa.eu/publications
-    link_pattern: '^https://www\.enisa\.europa\.eu/publications/[a-z0-9-]+$'
-    publisher: ENISA
-    kind: report
-    max_items: 10
-    origin: Ergänzung
-
-  - id: nist-news
-    mode: scanning
-    list_no: "14"
-    name: NIST – News
-    type: rss
-    url: https://www.nist.gov/news-events/news/rss.xml
-    publisher: NIST
-    kind: news
-    max_items: 10
-    origin: Ergänzung
-
-  - id: nist-publications
-    mode: scanning
-    list_no: "14"
-    name: NIST – Publications
-    type: watch
-    url: https://www.nist.gov/publications
-    link_pattern: '^https://www\.nist\.gov/publications/(?!search)[a-z0-9-]+$'
-    publisher: NIST
-    kind: paper
-    max_items: 10
-    origin: Ergänzung
-
-  # arXiv: "nur mit gezielten Suchbegriffen/Kategorien" (KI, Agenten, World Models, Quanten, Computing)
-  - id: arxiv-agents
-    mode: scanning
-    list_no: "15"
-    name: arXiv – KI-Agenten
-    type: arxiv
-    url: https://export.arxiv.org/api/query?search_query=cat:cs.AI AND (abs:"AI agent" OR abs:agentic)&sortBy=submittedDate&sortOrder=descending&max_results=5
-    kind: paper
-    max_items: 5
-    origin: Ergänzung
-
-  - id: arxiv-world-models
-    mode: scanning
-    list_no: "15"
-    name: arXiv – World Models
-    type: arxiv
-    url: https://export.arxiv.org/api/query?search_query=abs:"world model"&sortBy=submittedDate&sortOrder=descending&max_results=5
-    kind: paper
-    max_items: 5
-    origin: Ergänzung
-
-  - id: arxiv-quantum
-    mode: scanning
-    list_no: "15"
-    name: arXiv – Quantencomputing & PQC
-    type: arxiv
-    url: https://export.arxiv.org/api/query?search_query=ti:"quantum computing" OR ti:"quantum computer" OR ti:"post-quantum"&sortBy=submittedDate&sortOrder=descending&max_results=5
-    kind: paper
-    max_items: 5
-    origin: Ergänzung
-
-  - id: arxiv-computing
-    mode: scanning
-    list_no: "15"
-    name: arXiv – Photonic & Heterogeneous Computing
-    type: arxiv
-    url: https://export.arxiv.org/api/query?search_query=ti:photonic OR ti:"optical computing" OR ti:"heterogeneous computing" OR ti:chiplet&sortBy=submittedDate&sortOrder=descending&max_results=5
-    kind: paper
-    max_items: 5
-    origin: Ergänzung
-
-  # ---------- Ergänzungen TrendScan: high-quality tech news (switch off with enabled: false) ----------
-  - id: ieee-spectrum
-    mode: scouting
-    name: IEEE Spectrum
-    type: rss
-    url: https://spectrum.ieee.org/feeds/feed.rss
-    publisher: IEEE Spectrum
-    kind: news
-    max_items: 15
     origin: Ergänzung TrendScan
 
   - id: ars-technica
@@ -299,56 +486,17 @@ sources:
     max_items: 10
     origin: Ergänzung TrendScan
 
-  - id: finextra
-    mode: scouting
-    name: Finextra – Fintech news
-    type: rss
-    url: https://www.finextra.com/rss/headlines.aspx
-    publisher: Finextra
-    kind: news
-    max_items: 15
-    origin: Ergänzung TrendScan
-
-  # ---------- earlier prototype sources, now off (their findings stay in the database) ----------
-  - id: arxiv-cs-ai
-    mode: scanning
-    list_no: "15"         # earlier arXiv feed; its findings count for entry 15
-    name: arXiv – Artificial Intelligence (cs.AI)
-    type: arxiv
-    url: https://export.arxiv.org/api/query?search_query=cat:cs.AI&sortBy=submittedDate&sortOrder=descending&max_results=10
-    kind: paper
-    max_items: 10
-    enabled: false            # replaced by the targeted arXiv searches above
-
-  - id: mit-tr-ai
-    mode: scanning
-    list_no: "11"         # earlier MIT TR feed; its findings count for entry 11
-    name: MIT Technology Review – AI
-    type: rss
-    url: https://www.technologyreview.com/topic/artificial-intelligence/feed
-    kind: news
-    max_items: 10
-    enabled: false            # replaced by the full MIT Technology Review feed
-
-  - id: bis-aer
-    mode: scouting         # not in the source list
-    name: BIS Annual Economic Report
-    type: rss
-    url: https://www.bis.org/doclist/annualeconomicreports.rss
-    publisher: Bank for International Settlements (BIS)
-    kind: report
-    max_items: 2
-    enabled: false
-
-  - id: fsb
-    mode: scouting         # not in the source list
-    name: Financial Stability Board
-    type: rss
-    url: https://www.fsb.org/feed/
-    publisher: Financial Stability Board (FSB)
-    kind: report
-    max_items: 10
-    enabled: false            # not in the source list; set true to watch it again
+  # ---------- switched off (their findings stay in the database) ----------
+  - {id: ec-foresight, mode: scanning, name: Europäische Kommission – Strategic Foresight, type: watch, url: "https://commission.europa.eu/strategy-and-policy/strategic-foresight_en", enabled: false}
+  - {id: jrc, mode: scanning, name: Joint Research Centre (JRC) – News, type: rss, url: "https://joint-research-centre.ec.europa.eu/node/2/rss_en", enabled: false}
+  - {id: arxiv-agents, mode: scanning, name: arXiv – KI-Agenten, type: arxiv, url: "https://export.arxiv.org/api/query", enabled: false}
+  - {id: arxiv-world-models, mode: scanning, name: arXiv – World Models, type: arxiv, url: "https://export.arxiv.org/api/query", enabled: false}
+  - {id: arxiv-quantum, mode: scanning, name: arXiv – Quantencomputing & PQC, type: arxiv, url: "https://export.arxiv.org/api/query", enabled: false}
+  - {id: arxiv-computing, mode: scanning, name: arXiv – Photonic & Heterogeneous Computing, type: arxiv, url: "https://export.arxiv.org/api/query", enabled: false}
+  - {id: arxiv-cs-ai, list_no: "15-alt", mode: scanning, name: arXiv – Artificial Intelligence (cs.AI), type: arxiv, url: "https://export.arxiv.org/api/query", enabled: false}
+  - {id: mit-tr-ai, list_no: "1", mode: scanning, name: MIT Technology Review – AI, type: rss, url: "https://www.technologyreview.com/topic/artificial-intelligence/feed", enabled: false}
+  - {id: bis-aer, mode: scouting, name: BIS Annual Economic Report, type: rss, url: "https://www.bis.org/doclist/annualeconomicreports.rss", enabled: false}
+  - {id: fsb, mode: scouting, name: Financial Stability Board, type: rss, url: "https://www.fsb.org/feed/", enabled: false}
 
 
 # Free web search (channel 2). Gemini's own Google Search is not part of the free tier,
@@ -390,9 +538,7 @@ web_search:
       - '"central bank" technology OR innovation OR AI'
       - 'fintech innovation OR "financial technology" breakthrough'
   hackernews:
-    enabled: true
-    min_points: 150           # only stories the community voted up strongly
-    max_items: 15
+    enabled: false            # Hacker News is now a source of the portfolio (no. 4, Trend Scouting)
   # High-quality sites only: web results from other sites are dropped (and counted in the
   # source log). A site matches if its address ends with one of these, e.g. "reuters.com".
   quality_domains:

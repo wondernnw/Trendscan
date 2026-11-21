@@ -8,6 +8,7 @@ Run:  .venv/bin/python -m pytest tests/test_radar.py -v
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
@@ -94,7 +95,9 @@ def env(tmp_path, monkeypatch):
     settings = replace(load_settings(), db_path=tmp_path / "t.db", trends_file=tmp_path / "trends.yaml",
                        trend_radar_file=tmp_path / "none.md", sources_file=tmp_path / "sources.yaml",
                        seconds_between_calls=0, radar_batch_size=3, reports_dir=tmp_path / "reports",
-                       digest_dir=tmp_path / "digests", email_mode="test")
+                       digest_dir=tmp_path / "digests", email_mode="test",
+                       # a fixed reference list keeps the tests independent of the team's current list
+                       source_list_file=Path(__file__).parent.parent / "reference" / "Scanning_Sources_v1.0.md")
     assert settings.pipeline == "radar"
     feeds = {"feed": [item(1, title="hot quantum cand"), item(2, title="sub for bank"), item(3, title="noise"),
                       item(4, url="https://good.example/same")],
@@ -381,3 +384,9 @@ def test_a_short_technology_name_in_a_report_title_stays_a_trend():
     article = item(3, title="Physical AI is breaking out of the box")
     article.source_kind = "report"                                    # e.g. a McKinsey insights article
     assert postprocess(finding(1, "new_trend", [], label="Physical AI"), {"QC"}, article)["relation"] == "new_trend"
+
+
+def test_trend_name_equal_to_its_id_is_not_repeated():
+    from trendscan.radar import relation_text
+    names = {"BOAT": "BOAT", "AIA": "KI-Agenten"}
+    assert relation_text("subtrend", ["BOAT", "AIA"], names) == "Teilaspekt von BOAT, AIA KI-Agenten"

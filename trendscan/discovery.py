@@ -96,7 +96,7 @@ def bing_news(query: str, label: str, domains: list[str], max_items: int | None 
 # ---------- Hacker News ----------
 
 def hackernews(min_points: int = 150, max_items: int | None = None, timeout: int = 30,
-               get=requests.get) -> list[Item]:
+               get=requests.get, source: dict | None = None) -> list[Item]:
     """Stories on the Hacker News front page with at least `min_points` votes."""
     _pace(HN_URL)
     resp = get(HN_URL, params={"tags": "front_page", "hitsPerPage": 50},
@@ -108,10 +108,43 @@ def hackernews(min_points: int = 150, max_items: int | None = None, timeout: int
     for h in hits[:max_items] if max_items else hits:
         url = canonical_url(h["url"])
         items.append(Item(
-            item_id=f"hn:{h['objectID']}", source_id=HN_SOURCE["id"], source_name=HN_SOURCE["name"],
+            item_id=f"hn:{h['objectID']}", source_id=(source or HN_SOURCE)["id"], source_name=(source or HN_SOURCE)["name"],
             source_kind="news", url=url, title=h.get("title", ""), publisher=site_of(url),
             published=h.get("created_at"), summary="", channel="web",
             found_via=f"Hacker News · {h['points']} points"))
+    return items
+
+
+# ---------- Hugging Face Daily Papers ----------
+
+HF_URL = "https://huggingface.co/api/daily_papers"
+
+
+def hf_daily_papers(source: dict, timeout: int = 30, get=requests.get) -> list[Item]:
+    """The papers of Hugging Face Daily Papers with the most upvotes (community pre-selection of AI
+    research; mostly arXiv preprints, not peer reviewed)."""
+    _pace(HF_URL)
+    resp = get(HF_URL, headers={"User-Agent": USER_AGENT}, timeout=timeout)
+    resp.raise_for_status()
+    rows = []
+    for d in resp.json():
+        paper = d.get("paper") or {}
+        if not paper.get("id") or not (d.get("title") or paper.get("title")):
+            continue
+        try:
+            votes = int(paper.get("upvotes") or 0)
+        except (TypeError, ValueError):
+            votes = 0
+        rows.append((votes, d, paper))
+    rows.sort(key=lambda r: r[0], reverse=True)
+    items = []
+    for votes, d, paper in rows[: source.get("max_items", 20)]:
+        items.append(Item(
+            item_id=f"hf:{paper['id']}", source_id=source["id"], source_name=source["name"], source_kind="paper",
+            url=f"https://huggingface.co/papers/{paper['id']}", title=strip_html(d.get("title") or paper["title"]),
+            publisher="Hugging Face Daily Papers (Preprint)", published=d.get("publishedAt") or paper.get("publishedAt"),
+            summary=strip_html(d.get("summary") or paper.get("summary") or ""),
+            found_via=f"Hugging Face Daily Papers · {votes} Upvotes"))
     return items
 
 
@@ -145,10 +178,12 @@ def page_links(page_url: str, html: str, pattern: str) -> list[tuple[str, str]]:
     parser.feed(html)
     found: dict[str, str] = {}
     rx = re.compile(pattern)
+    base = re.search(r"<base[^>]+href=[\"']([^\"']+)[\"']", html, flags=re.I)   # relative links resolve against it
+    base_url = urljoin(page_url, base.group(1)) if base else page_url
     for href, text in parser.links:
         if not href or href.startswith(("mailto:", "javascript:", "#")):
             continue
-        url = canonical_url(urljoin(page_url, href)).rstrip("/")
+        url = canonical_url(urljoin(base_url, href.split(";jsessionid")[0])).rstrip("/")
         if rx.search(url) and len(text) >= len(found.get(url, "")):
             found[url] = text
     return list(found.items())
@@ -191,6 +226,19 @@ def page_details(url: str, timeout: float = 60) -> dict:
     return {"title": meta.title or "", "date": meta.date or None, "description": meta.description or ""}
 
 
+GENERIC_LINK_TEXTS = {"english", "deutsch", "download", "pdf", "mehr", "more", "read more", "weiterlesen", "hier", "here",
+                      "link", "report", "bericht", "hauptmenü", "menü"}
+
+
+def title_from_url(url: str) -> str:
+    """'…/tr_technology_radar_vol_35_en.pdf' -> 'Technology Radar Vol 35'."""
+    name = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
+    name = re.sub(r"\.(pdf|html?|aspx)$", "", name, flags=re.I)
+    name = re.sub(r"(^|_)(tr|en|de|final|web)(?=_|$)", " ", name, flags=re.I)
+    words = [w for w in re.split(r"[_\-\s]+", name) if w]
+    return " ".join(w if w.isupper() else w.capitalize() for w in words) or url
+
+
 def watch_item(source: dict, url: str, link_text: str, details: dict) -> Item:
     date = details.get("date")
     published = None
@@ -200,6 +248,8 @@ def watch_item(source: dict, url: str, link_text: str, details: dict) -> Item:
         except ValueError:
             published = None
     title = details.get("title") or link_text or url
+    if len(title.strip()) < 15 or title.strip().lower() in GENERIC_LINK_TEXTS:
+        title = f"{source['name']}: {title_from_url(url)}"     # "English", "Download" … say nothing
     return Item(
         item_id=f"{source['id']}:{short_hash(url)}", source_id=source["id"], source_name=source["name"],
         source_kind=source.get("kind", "report"), url=url, title=strip_html(title),

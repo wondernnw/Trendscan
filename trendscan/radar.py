@@ -42,8 +42,27 @@ SUMMARY_CHARS = 700            # feed text per finding sent to Gemini
 MODES = ("scanning", "scouting")
 MODE_NAMES = {"scanning": "Quellenscanning", "scouting": "Trend Scouting"}
 
-RELATIONS = {"new_trend": "Neuer Trend", "subtrend": "Teiltrend", "supertrend": "Obertrend",
-             "related": "Verwandter Trend", "existing": "Bestehender Trend", "none": "nicht relevant"}
+# How a finding relates to the radar. The tool states the relation only; whether something is a new
+# trend for the radar is decided by the team, so "new_trend" reads "no relation to existing radar trends".
+RELATIONS = {"new_trend": "Kein Bezug zu bestehenden Radartrends", "subtrend": "Teilaspekt von",
+             "supertrend": "Verbindet", "related": "Bezug zu", "existing": "Entwicklung in",
+             "none": "nicht relevant"}
+
+
+def trend_label(trend_id: str, names: dict[str, str]) -> str:
+    """'AIA KI-Agenten'; just 'BOAT' when the radar's name is the ID itself (or missing)."""
+    name = (names.get(trend_id) or "").strip()
+    return trend_id if not name or name == trend_id else f"{trend_id} {name}"
+
+
+def relation_text(relation: str, trend_ids: list[str], names: dict[str, str]) -> str:
+    """'Teilaspekt von AIA KI-Agenten', 'Verbindet AIA KI-Agenten, DLT …', 'Kein Bezug zu bestehenden Radartrends'."""
+    trends = ", ".join(trend_label(t, names) for t in trend_ids)
+    if relation in ("new_trend", "none"):
+        return RELATIONS[relation]
+    if not trends:
+        return "Bezug zu mehreren Themen (keine einzelne Trend-ID)"
+    return f"{RELATIONS[relation]} {trends}"
 SIGNALS = ("new_trend", "subtrend", "supertrend")          # possible new trend signals
 AREAS = {"data_ai": "Data & AI", "digital_transformation": "Digital Transformation",
          "fintech": "Finanztechnologien", "dlt": "Distributed Ledger Technology (DLT)",
@@ -61,14 +80,14 @@ Level = Literal["hoch", "mittel", "gering", "unklar"]
 class Finding(BaseModel):
     ref: int = Field(description="N of the [[item N]] marker this finding is about.")
     relation: Literal["new_trend", "subtrend", "supertrend", "related", "existing", "none"] = Field(
-        description="new_trend = standalone technology trend not yet on the radar; subtrend = new technological "
-                    "development within an existing radar trend; supertrend = overarching trend connecting "
-                    "several radar trends; related = content or technological connection to radar trends; "
-                    "existing = relevant new development of a trend already on the radar; none = not a relevant "
-                    "technology finding.")
+        description="new_trend = relevant technology development WITHOUT relation to the existing radar trends "
+                    "(whether it is a new trend is decided by the team, not by you); subtrend = new aspect within an "
+                    "existing radar trend; supertrend = development connecting several radar trends; related = "
+                    "content or technological connection to radar trends; existing = new development of a trend "
+                    "already on the radar; none = not a relevant technology finding.")
     trend_ids: list[str] = Field(description="Radar trend ids the finding belongs or relates to. Empty if none.")
-    reasoning: str = Field(description="One sentence: why this relation (and, for new trends and subtrends, "
-                                       "why standalone vs. an extension of existing trends). Empty for none.")
+    reasoning: str = Field(description="One sentence: why this relation to the radar. Do not claim that something "
+                                       "is a new trend or belongs on the radar. Empty for none.")
     label: str = Field(description="Short name of the new trend, subtrend or development (a few words).")
     areas: list[Literal["data_ai", "digital_transformation", "fintech", "dlt", "cybersecurity"]] = Field(
         description="Technology areas the finding belongs to; empty if none of the five fits.")
@@ -115,9 +134,13 @@ def _item_block(n: int, item: Item) -> str:
     text = (item.summary or "")[:SUMMARY_CHARS] or "(no text, title only)"
     meta = " · ".join(x for x in (item.publisher, (item.published or "")[:10], item.source_kind) if x)
     if item.channel == "watch":
-        meta += (" · UPDATED PUBLICATION: the content of this known page changed substantially"
-                 if ":upd" in item.item_id else
-                 " · NEW PUBLICATION on a watched source (trend report, radar, study or project)")
+        if ":upd" in item.item_id:
+            meta += " · UPDATED PUBLICATION: the content of this known page changed substantially"
+        elif item.source_id in EDITION_SOURCES:
+            meta += (" · NEW EDITION of a recurring publication on the team's source list (proceedings, radar "
+                     "volume, annual report): classify the technology topics it covers, never 'none'")
+        else:
+            meta += " · NEW PUBLICATION on a watched source (trend report, radar, study or project)"
     return f"[[item {n}]]\nTitle: {item.title}\nSource: {meta}\nText: {text}"
 
 
@@ -142,7 +165,8 @@ Rules:
   corporate, market or political news; product promotions and deals; funding rounds without a technology
   insight; anything without a new insight.
 - Relation to the trend radar (classify AFTER reading; the radar never limits what counts):
-  new_trend ONLY for a concrete new technology or technological approach that no radar trend covers;
+  new_trend ONLY for a concrete technology or technological approach that no radar trend covers (this
+  means "no relation to existing radar trends", not "a new trend": the team decides that);
   subtrend, supertrend, related, existing; or none.
   Do NOT use "none" just because no radar trend fits, and do NOT require a link to central banking.
 - Name the radar trend ids for subtrend, supertrend, related and existing; only ids from the list.
@@ -197,13 +221,21 @@ def names_the_publication(label: str, item: Item | None) -> bool:
     return len(lw) >= 3 and len(lw & _words(item.title)) / len(lw) >= 0.6
 
 
+EDITION_SOURCES: set[str] = set()   # watched sources whose new links are always new editions (`new_edition: true`)
+
+
 def postprocess(f: Finding, trend_ids: set[str], item: Item | None = None) -> dict:
     d = f.model_dump()
     d.pop("ref")
-    d["is_update"] = bool(d["is_update"]) and is_real_update(item)
+    edition = item is not None and item.channel == "watch" and item.source_id in EDITION_SOURCES \
+        and ":upd" not in item.item_id
+    d["is_update"] = edition or (bool(d["is_update"]) and is_real_update(item))
+    if edition and d["relation"] == "none":   # a new proceedings volume / radar edition is always worth listing
+        d["relation"] = "related"
+        d["reasoning"] = d["reasoning"] or "Neue Ausgabe einer beobachteten Publikation."
     d["trend_ids"] = [t for t in d["trend_ids"] if t in trend_ids]
-    if d["relation"] in ("subtrend", "supertrend", "related", "existing") and not d["trend_ids"]:
-        d["relation"] = "new_trend"     # a relation to the radar without a valid trend: treat as a new trend
+    if d["relation"] in ("subtrend", "supertrend", "related", "existing") and not d["trend_ids"] and not edition:
+        d["relation"] = "new_trend"     # a relation to the radar without a valid trend: treat as no relation
     if d["relation"] == "new_trend" and names_the_publication(d["label"], item):
         d["relation"] = "related"       # the publication itself (a report or radar about many topics), not a trend
         d["reasoning"] = ("Publikation zu mehreren Technologiethemen, kein eigenständiger Trend. "
@@ -232,11 +264,18 @@ def classify_batch(analyzer: GeminiAnalyzer, items: list[Item], trends: list[dic
 
 
 def mode_of(row: dict, sources_by_id: dict[str, dict]) -> str:
-    """Which function a finding belongs to: web search results to scouting, everything else to the
-    `mode` of its source (sources of the source list: scanning)."""
-    if row["channel"] == "web":
-        return "scouting"
-    return sources_by_id.get(row["source_id"], {}).get("mode", "scanning")
+    """Which function a finding belongs to: the `mode` of its configured source ("scanning",
+    "scouting" or "both"); web search results without a configured source: scouting. Findings of a
+    switched-off source (`enabled: false`) belong to no function ("off"): they leave reports and app,
+    and come back if the source is switched on again."""
+    if row["source_id"] in sources_by_id:
+        source = sources_by_id[row["source_id"]]
+        return source.get("mode", "scanning") if source.get("enabled", True) else "off"
+    return "scouting" if row["channel"] == "web" else "scanning"
+
+
+def belongs_to(row: dict, mode: str, sources_by_id: dict[str, dict]) -> bool:
+    return mode_of(row, sources_by_id) in (mode, "both")
 
 
 # ---------- the scan ----------
@@ -278,6 +317,8 @@ def run_radar_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | 
     report = RadarReport(modes=list(modes), queries_only=queries_only)
     trends_version, trends = load_trends(settings.trends_file, settings.trend_radar_file)
     sources = load_sources(settings.sources_file)
+    EDITION_SOURCES.clear()
+    EDITION_SOURCES.update(s["id"] for s in sources if s.get("new_edition"))
     web = load_web_search(settings.sources_file)
     if analyzer is None:
         analyzer = GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model, sleep=sleep)
@@ -303,22 +344,33 @@ def run_radar_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | 
             new += outcome == "new"
         return new
 
-    active = [] if queries_only else [s for s in sources if s.get("mode", "scanning") in modes]
+    active = [] if queries_only else [s for s in sources
+                                      if s.get("mode", "scanning") in modes or s.get("mode") == "both"]
 
-    # 1) Feeds and arXiv searches
-    for s in [s for s in active if s.get("type") in ("rss", "arxiv")]:
+    # 1) Feeds, APIs (arXiv, Hacker News, Hugging Face Daily Papers); "manual" sources are only noted
+    fetchers = {"rss": fetch_source, "arxiv": fetch_source,
+                "hackernews": lambda s: discovery.hackernews(s.get("min_points", 150), s.get("max_items"), source=s),
+                "hf_daily": discovery.hf_daily_papers}
+    for s in active:
+        kind = s.get("type")
+        mode = s.get("mode", "scanning")
+        channel = "Quellenliste" if mode in ("scanning", "both") else "Zusatz-Feed"
+        if kind == "manual":
+            note(s["name"], channel, "manual", detail=s.get("reason", "nicht automatisch lesbar"), url=s["url"],
+                 mode=mode, source_id=s["id"])
+            continue
+        if kind not in fetchers:
+            continue
         progress(f"Quelle: {s['name']} …")
-        channel = "Quellenliste" if s.get("mode", "scanning") == "scanning" else "Zusatz-Feed"
         try:
-            items = fetch_source(s)
+            items = fetchers[kind](s)
         except Exception as exc:
             note(s["name"], channel, "error", detail=f"{type(exc).__name__}: {exc}"[:200], url=s["url"],
-                 mode=s.get("mode", "scanning"), source_id=s["id"])
+                 mode=mode, source_id=s["id"])
             continue
         for it in items:
             it.channel = "source"
-        note(s["name"], channel, "ok", len(items), keep(items), url=s["url"], mode=s.get("mode", "scanning"),
-             source_id=s["id"])
+        note(s["name"], channel, "ok", len(items), keep(items), url=s["url"], mode=mode, source_id=s["id"])
 
     # 2) Page watch: new publications and substantial updates on overview pages without a feed
     for s in [s for s in active if s.get("type") == "watch"]:
