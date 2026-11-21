@@ -232,20 +232,25 @@ with st.sidebar:
             t["id"] + (" (not defined yet)" if t.get("undefined") else "") for t in trends))
         st.caption("Reference: reference/Trend_Radar.md (read only). Search terms: config/trends.yaml.")
         if mode == "scanning":
-            st.markdown("**Sources:**  \n" + "  \n".join(
+            st.markdown("**Selected sources** (fixed list, checked daily):  \n" + "  \n".join(
                 f"{s.get('list_no', '–')} · [{s['name']}]({s['url']})"
                 for s in all_sources if s.get("mode") in ("scanning", "both") and s.get("enabled", True)))
             st.caption(f"Reference: {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
         else:
             bing = web.get("bing") or {}
-            st.markdown(f"**Bing News**, last {bing.get('days', 7)} days, {len(web.get('quality_domains') or [])} "
-                        "quality sites:  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
-                        + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries\n"
-                        + f"- open: {len(bing.get('open_queries', []))} queries")
-            st.markdown("**News portals and feeds:**  \n" + "  \n".join(
+            n_queries = (sum(len(q) for q in (bing.get("areas") or {}).values())
+                         + sum(1 for t in trends if t.get("search")) + len(bing.get("open_queries", [])))
+            st.markdown(f"**Web search** (Bing News): {n_queries} search queries per collection, news of the last "
+                        f"{bing.get('days', 7)} days, only from {len(web.get('quality_domains') or [])} quality "
+                        "sites:  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
+                        + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries (one per trend)\n"
+                        + f"- open: {len(bing.get('open_queries', []))} queries (topics not yet on the radar)")
+            st.markdown("**Selected sources** (fixed list, checked daily) – news portals and feeds:  \n" + "  \n".join(
                 f"{s.get('list_no', '+')} · [{s['name']}]({s['url']})" for s in all_sources
                 if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
-            st.caption("No. = source portfolio; + = additional feed of TrendScan.")
+            if any(not s.get("list_no") and s.get("mode") in ("scouting", "both") and s.get("enabled", True)
+                   for s in all_sources):
+                st.caption("No. = source portfolio; + = additional feed of TrendScan.")
         st.divider()
         render_delete_report(mode)
 

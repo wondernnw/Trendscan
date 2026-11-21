@@ -1,7 +1,7 @@
 # Quellenportfolio für Tech Trend Scouting & Trend Management
 
 Stand: 21. November 2026  
-Umfang: 31 kuratierte Quellen beziehungsweise klar abgegrenzte Quellenfamilien (25 + 6 Ergänzungen des Teams)
+Umfang: 32 kuratierte Quellen beziehungsweise klar abgegrenzte Quellenfamilien (25 + 7 Ergänzungen des Teams)
 
 ## Ziel und Auswahl
 
@@ -89,6 +89,7 @@ Auf Wunsch des Teams zusätzlich aufgenommen (November 2026).
 | 29 | [GESDA – Science Breakthrough Radar](https://radar.gesda.global/) | Langfristiger Blick auf wissenschaftliche Durchbrüche (5, 10 und 25 Jahre). Für Horizon Scanning; neue Ausgaben werden über den GESDA-News-Feed erkannt. | Kostenlos. | Radar jährlich; Nachrichten unregelmäßig. | Kern | Quellenscanning |
 | 30 | [BankingHub – Innovation & Digital](https://bankinghub.de/innovation-digital) | Fachbeiträge zu Digitalisierung und Innovation im Bankensektor mit Fokus auf den deutschsprachigen Raum. Beratungsperspektive berücksichtigen. | Kostenlos. | Mehrmals monatlich. | Kern | Quellenscanning |
 | 31 | [EZB – Publikationen](https://www.ecb.europa.eu/pub/html/index.en.html) | Financial Stability Review, Occasional Papers und Sonderberichte, u. a. zu KI, Cyberrisiken und Zahlungsverkehr. Primärquelle für die Einschätzung im Eurosystem. | Kostenlos. | Mehrmals wöchentlich; Financial Stability Review halbjährlich. | Kern | Quellenscanning |
+| 32 | [BIZ und FSI – Publikationen](https://www.bis.org/publications/research) | Working Papers, Bulletins und FSI Insights der Bank für Internationalen Zahlungsausgleich, u. a. zu KI, Tokenisierung, Zahlungsverkehr und Aufsicht. Primärquelle aus Sicht der Zentralbanken; ergänzt den BIS Innovation Hub (Nr. 10). | Kostenlos. | Mehrmals wöchentlich. | Kern | Quellenscanning |
 
 ## Nutzung im Regelbetrieb
 

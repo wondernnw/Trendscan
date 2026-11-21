@@ -2,10 +2,10 @@
 #
 # Both functions use the sources of the reference list
 #   reference/Quellenportfolio_Tech_Trend_Scouting.md
-# (no. 1–31, incl. the team additions in section 8), split by the kind of source as documented in its
+# (no. 1–32, incl. the team additions in section 8), split by the kind of source as documented in its
 # column "Funktion" (tests/test_portfolio.py checks that both agree):
 #   mode: scouting   news streams (portals, blogs, daily papers): weekly Trend Scouting, together with
-#                    the web search below and the feeds marked "Ergänzung TrendScan"
+#                    the web search below (feeds marked "Ergänzung TrendScan" are switched off)
 #   mode: scanning   rarely published reports, radars, journals, institutions: monthly Quellenscanning
 #   mode: both       counted for both functions
 # A source with news and big reports (e.g. Finextra, Google, InfoQ, NIST) has one entry per part with
@@ -354,7 +354,7 @@ sources:
     url: https://dl.acm.org/journal/csur
     reason: robots.txt der ACM Digital Library erlaubt keinen automatisierten Zugriff.
 
-  # ---------- Ergänzungen des Teams (Quellenportfolio Abschnitt 8, Nr. 26–31) ----------
+  # ---------- Ergänzungen des Teams (Quellenportfolio Abschnitt 8, Nr. 26–32) ----------
   # cadence/priority here are only a fallback; the reference list is used when it has the entry
   - id: munichre-radar
     list_no: "26"
@@ -445,17 +445,19 @@ sources:
     cadence: Mehrmals wöchentlich; Financial Stability Review halbjährlich.
     priority: Kern
 
-  # ---------- Ergänzungen TrendScan für Trend Scouting ----------
-  - id: bis-publications       # BIS/FSI papers, including BIS Innovation Hub publications
-    mode: scouting
-    name: BIS and FSI publications
+  - id: bis-publications       # id unchanged: findings collected before keep their source
+    list_no: "32"
+    mode: scanning
+    name: BIZ und FSI – Publikationen
     type: rss
     url: https://www.bis.org/doclist/bis_fsi_publs.rss
     publisher: Bank for International Settlements (BIS)
     kind: report
-    max_items: 10
-    origin: Ergänzung TrendScan
+    max_items: 20
+    cadence: Mehrmals wöchentlich.
+    priority: Kern
 
+  # ---------- Ergänzungen TrendScan für Trend Scouting ----------
   - id: ars-technica
     mode: scouting
     name: Ars Technica – Technology Lab
@@ -465,6 +467,7 @@ sources:
     kind: news
     max_items: 10
     origin: Ergänzung TrendScan
+    enabled: false            # switched off 2026-11-21: not in the team's source portfolio
 
   - id: quantum-insider
     mode: scouting
@@ -475,6 +478,7 @@ sources:
     kind: news
     max_items: 10
     origin: Ergänzung TrendScan
+    enabled: false            # switched off 2026-11-21: not in the team's source portfolio
 
   - id: the-record
     mode: scouting
@@ -485,6 +489,7 @@ sources:
     kind: news
     max_items: 10
     origin: Ergänzung TrendScan
+    enabled: false            # switched off 2026-11-21: not in the team's source portfolio
 
   # ---------- switched off (their findings stay in the database) ----------
   - {id: ec-foresight, mode: scanning, name: Europäische Kommission – Strategic Foresight, type: watch, url: "https://commission.europa.eu/strategy-and-policy/strategic-foresight_en", enabled: false}

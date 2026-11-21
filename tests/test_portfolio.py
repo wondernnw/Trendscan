@@ -215,7 +215,7 @@ def test_function_column_of_the_portfolio_matches_the_configuration():
     root = Path(__file__).resolve().parents[1]
     _, entries = load_source_list(root / "reference" / "Quellenportfolio_Tech_Trend_Scouting.md")
     sources = yaml.safe_load((root / "config" / "sources.yaml").read_text())["sources"]
-    assert [e["list_no"] for e in entries] == [str(n) for n in range(1, 32)]
+    assert [e["list_no"] for e in entries] == [str(n) for n in range(1, 33)]
     for e in entries:
         modes = {s.get("mode", "scanning") for s in sources
                  if str(s.get("list_no", "")) == e["list_no"] and s.get("enabled", True)}
