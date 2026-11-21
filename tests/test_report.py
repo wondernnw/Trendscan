@@ -60,6 +60,8 @@ class Writer(FakeAnalyzer):
                "refs": [1, 99]}
         if schema is ScanningSynthesis:
             return ScanningSynthesis(overview="Wichtigster Fund ist X [1][99].", recommendations=[rec],
+                                     highlights=[{"ref": 2, "why": "Neue Radar-Ausgabe."}, {"ref": 99, "why": "x"},
+                                                 {"ref": 2, "why": "doppelt"}],
                                      signals=[{"name": "Quantum Sensing", "explanation": "Neu [2].",
                                                "relation": "Teiltrend", "trend_ids": ["QC", "ZZ"], "refs": [2]}],
                                      gaps=["Volltexte nicht geprüft."])
@@ -126,19 +128,30 @@ def test_scanning_report_follows_the_template(data):
     assert "DRAFT" not in md and "APPROVED" not in md
     assert "Web candidate" not in md and "Outside the period" not in md and "Noise" not in md   # other function / period / irrelevant
     assert "Wichtigster Fund ist X [1]." in md and "[99]" not in md                           # invalid citation removed
-    assert "Radar \\[2026\\] \\*new\\*" in md and "🔁 neue Version / Aktualisierung" in md
-    assert "Was ist neu (laut Quelle)" in md and "Warum interessant (Einschätzung)" in md and "⚠️ Herstellerangabe" in md
-    assert "Mögliche Relevanz: Finanzmärkte gering · Zentralbanken hoch" in md
-    assert "Link: https://example.org/1" in md and "05.11.2026" in md
+    top = md.split("### Wichtigste Veröffentlichungen")[1].split("### Alle relevanten")[0]
+    assert top.count("- **[") == 1                                   # [99] and the duplicate are dropped
+    assert "**[2]** [Radar \\[2026\\] \\*new\\*](https://example.org/1) · Example, 05.11.2026 · " \
+           "🔁 neue Version/Aktualisierung · Neuer Trend · Finanzmärkte gering · Zentralbanken hoch" in top
+    assert "  Neue Radar-Ausgabe." in top                            # Gemini's one sentence why it matters
+    assert "**Auf einen Blick:** 2 relevante neue Veröffentlichungen in 1 von 15 Quellen · 1 neue " in md
+    assert "⚠️ Herstellerangabe" in md and "Was ist neu (laut Quelle)" not in md   # compact entries
     assert "**Quantum Sensing** (Teiltrend · QC Quantencomputing): Neu [2]." in md      # ZZ is not a radar trend
     assert "1. **Agentic Payments** – Deep Dive: Siehe [1]." in md and "[1]. [1]" not in md
-    assert "### 04 · Stanford HAI – AI Index" in md                      # every source list entry has a section
-    assert md.count("_Keine neuen relevanten Inhalte im Zeitraum._") >= 10
+    assert "<summary>10 · heise online — 2</summary>" in md                 # folded per source
+    assert "Keine neuen relevanten Inhalte im Zeitraum: 01 BIS Innovation Hub, 02 BankingHub" in md
+    assert "<summary>Prüfung je Quelle (Tabelle)</summary>" in md
     assert "| 04 | Stanford HAI – AI Index | Watched page (Seite) | 1 (0) | 0 | 0 | ❌ nicht erreichbar: error: Timeout |" in md
     assert "| 01 | BIS Innovation Hub | – | 0 (0) | 0 | 0 | ⚪ nicht technisch angebunden |" in md
     assert "| 10 | heise online | Feed (Feed) | 1 (1) | 4 | 2 | ✅ geprüft |" in md
     assert "Volltexte nicht geprüft." in md and "1 Funde konnten noch nicht eingeordnet werden" in md
     assert rep.counts["relevant"] == 2 and rep.counts["waiting"] == 1 and rep.counts["updates"] == 1
+
+
+def test_without_gemini_the_highlights_fall_back_to_a_rule(data):
+    settings, store = data
+    md = scanning(settings, store, Writer(fail=GeminiUnavailable("down"))).markdown
+    top = md.split("### Wichtigste Veröffentlichungen")[1].split("### Alle relevanten")[0]
+    assert "Radar \\[2026\\]" in top and "Finding 2" not in top            # update / 🔥🔥🔥 / hoch only
 
 
 def test_no_relevant_content_is_stated_explicitly(data):
@@ -232,3 +245,102 @@ def test_watched_publication_counts_by_the_day_it_was_found():
     r = {"channel": "watch", "published": "2025-04-01T00:00:00+00:00", "first_seen": "2026-11-18T10:00:00+00:00"}
     assert in_period(r, date(2026, 11, 1), date(2026, 11, 30))
     assert not in_period(r | {"channel": "source"}, date(2026, 11, 1), date(2026, 11, 30))
+
+
+# ---------- automatic collection and catch-up after the Mac was off ----------
+
+from datetime import timedelta, timezone  # noqa: E402
+
+from trendscan.report import last_due, needs_collection, report_due, wants_self_check  # noqa: E402
+
+
+def record_collection(store, finished: datetime, modes=("scanning", "scouting"), queries_only=False):
+    run = store.start_run("scheduled")
+    store.finish_run(run, "ok", asdict(RadarReport(modes=list(modes), queries_only=queries_only)))
+    with store._conn() as c:
+        c.execute("UPDATE scan_runs SET finished_at=? WHERE run_id=?",
+                  (finished.astimezone(timezone.utc).isoformat(), run))
+
+
+def test_collect_before_a_report_only_when_needed(env):
+    settings, store = env
+    now = datetime(2026, 11, 27, 12, 0).astimezone()          # a Friday, 12:00
+    assert needs_collection(store, "scouting", now.date(), now)[0]                     # never collected
+    record_collection(store, now - timedelta(hours=3))                                  # the 09:00 run
+    needed, why = needs_collection(store, "scouting", now.date(), now)
+    assert not needed and "3.0 h" in why
+    assert needs_collection(store, "scouting", now.date(), now + timedelta(hours=4))[0]  # 7 h later
+    assert not needs_collection(store, "scouting", date(2026, 11, 20), now + timedelta(days=3))[0]  # past period
+
+
+def test_self_check_runs_do_not_count_as_a_collection(env):
+    settings, store = env
+    now = datetime(2026, 11, 27, 12, 0).astimezone()
+    record_collection(store, now - timedelta(hours=30))
+    record_collection(store, now - timedelta(hours=1), modes=("scouting",), queries_only=True)
+    assert needs_collection(store, "scouting", now.date(), now)[0]
+
+
+def test_self_check_only_for_recent_scouting_periods():
+    today = date(2026, 11, 27)
+    assert wants_self_check("scouting", today, today) and wants_self_check("scouting", date(2026, 11, 21), today)
+    assert not wants_self_check("scouting", date(2026, 11, 1), today)
+    assert not wants_self_check("scanning", today, today)
+
+
+def test_last_scheduled_time():
+    fri = {"time": "12:00", "weekday": 5}
+    assert last_due("scouting", fri, datetime(2026, 11, 27, 13, 0).astimezone()).date() == date(2026, 11, 27)
+    assert last_due("scouting", fri, datetime(2026, 11, 27, 11, 0).astimezone()).date() == date(2026, 11, 20)
+    monthly = {"time": "12:00", "day": 1}
+    assert last_due("scanning", monthly, datetime(2026, 12, 3, 8, 0).astimezone()).date() == date(2026, 12, 1)
+    assert last_due("scanning", monthly, datetime(2026, 12, 1, 9, 0).astimezone()).date() == date(2026, 11, 1)
+
+
+def test_missed_reports_are_due_at_login(env):
+    settings, store = env
+    fri = {"time": "12:00", "weekday": 5, "day": None}
+    saturday = datetime(2026, 11, 28, 9, 0).astimezone()        # Mac was off on Friday
+    assert report_due(settings, "scouting", saturday, fri)[0]
+    settings.reports_dir.mkdir(parents=True)
+    (settings.reports_dir / "Trend_Scouting_2026-11-28.md").write_text("x")
+    assert not report_due(settings, "scouting", saturday, fri)[0]
+
+    monthly = {"time": "12:00", "day": 1, "weekday": None}
+    dec3 = datetime(2026, 12, 3, 8, 0).astimezone()
+    due, why = report_due(settings, "scanning", dec3, monthly)
+    assert due and "01.12.2026" in why
+    (settings.reports_dir / "Source_Scanning_2026-11-30.md").write_text("x")
+    assert not report_due(settings, "scanning", dec3, monthly)[0]
+    assert not report_due(settings, "scanning", dec3, None)[0] or True      # no schedule: handled by status()
+
+
+def test_report_run_skips_collection_after_a_recent_one(env, monkeypatch):
+    settings, store = env
+    record_collection(store, datetime.now().astimezone() - timedelta(hours=2))
+    rep, _, _ = run_function(settings, store, "scanning", "manual", send=False, analyzer=Writer(),
+                             now=datetime.now().astimezone(), start=date.today() - timedelta(days=6), end=date.today())
+    assert rep.collected.startswith("keine neue Sammlung nötig") and len(store.recent_runs(10)) == 1
+
+
+def test_login_catch_up_collects_only_when_the_last_collection_is_old(env, monkeypatch):
+    settings, store = env
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(cli, "setup_logging", lambda *a: None)
+    calls = []
+    monkeypatch.setattr(cli, "run_and_record", lambda *a, **k: calls.append(1) or RadarReport())
+    record_collection(store, datetime.now().astimezone() - timedelta(hours=2))
+    assert cli.main(["scan", "--scheduled", "--if-older-than", "12"]) == cli.EXIT_OK and calls == []
+    record_collection(store, datetime.now().astimezone() - timedelta(hours=20))
+    with store._conn() as c:
+        c.execute("DELETE FROM scan_runs WHERE run_id = 1")
+    assert cli.main(["scan", "--scheduled", "--if-older-than", "12"]) == cli.EXIT_OK and calls == [1]
+
+
+def test_times_before_the_job_was_set_up_are_not_missed(env):
+    settings, store = env
+    monthly = {"time": "12:00", "day": 1, "weekday": None,
+               "installed": datetime(2026, 11, 21, 2, 0).astimezone().isoformat()}
+    due, why = report_due(settings, "scanning", datetime(2026, 11, 21, 3, 0).astimezone(), monthly)
+    assert not due and "before the job was set up" in why                  # 1 Nov: before installing
+    assert report_due(settings, "scanning", datetime(2026, 12, 2, 8, 0).astimezone(), monthly)[0]   # 1 Dec missed

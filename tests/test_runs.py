@@ -108,12 +108,12 @@ def test_launchd_file_runs_the_scheduled_scan_and_contains_no_secret():
                                project_root=Path("/p"))
     data = plistlib.loads(raw)
     assert data["ProgramArguments"] == [*schedule.CAFFEINATE, "/p/.venv/bin/python", "-m", "trendscan",
-                                        "scan", "--scheduled"]
+                                        "scan", "--scheduled", "--if-older-than", "12"]
     assert schedule.CAFFEINATE == ["/usr/bin/caffeinate", "-i", "-s"]    # Mac stays awake while scanning
     assert data["WorkingDirectory"] == "/p"
     assert [d["Weekday"] for d in data["StartCalendarInterval"]] == [1, 2, 3, 4, 5]
     assert all((d["Hour"], d["Minute"]) == (7, 30) for d in data["StartCalendarInterval"])
-    assert data["RunAtLoad"] is False
+    assert data["RunAtLoad"] is True             # catch-up at login; the command decides if anything is due
     assert b"GEMINI" not in raw and b"AIza" not in raw     # only paths, never the key
 
     daily = plistlib.loads(schedule.build_plist(6, 0))
@@ -155,7 +155,7 @@ def cli_env(tmp_path, monkeypatch):
 
 
 def test_command_line_scan_records_a_scheduled_run_and_logs_to_file(cli_env):
-    assert cli.main(["scan", "--scheduled"]) == cli.EXIT_OK
+    assert cli.main(["scan", "--scheduled", "--if-older-than", "12"]) == cli.EXIT_OK
     [run] = Store(cli_env / "cli.db").recent_runs()
     assert (run["trigger"], run["status"]) == ("scheduled", "ok")
     assert run["report"]["pending"] == 1               # no key: collected, analysis pending

@@ -71,6 +71,12 @@ def cmd_scan(args) -> int:
     setup_logging(settings.gemini_api_key, settings.smtp_password)
     trigger = "scheduled" if args.scheduled else "manual"
     store = Store(settings.db_path)
+    if args.if_older_than is not None and settings.pipeline == "radar":
+        from .report import collection_age_h
+        ages = [collection_age_h(store, m) for m in ("scanning", "scouting")]
+        if all(a is not None and a < args.if_older_than for a in ages):
+            log.info("Last collection %.1f h ago (< %g h): nothing to catch up.", max(ages), args.if_older_than)
+            return EXIT_OK
     log.info("%s scan started (model %s, API key %s)", trigger.capitalize(), settings.gemini_model,
              "set" if settings.gemini_configured else "NOT set - analyses stay pending")
     try:
@@ -120,10 +126,18 @@ def cmd_function(args) -> int:
         print(f"Error: {exc} (dates look like 2026-11-30)")
         return EXIT_ERROR
     trigger = "scheduled" if args.scheduled else "manual"
+    if args.if_due:
+        from .report import report_due
+        due, why = report_due(settings, args.command)
+        if not due:
+            log.info("%s: nothing due (%s).", args.command, why)
+            return EXIT_OK
+        log.info("%s due: %s", args.command, why)
     log.info("%s %s started", trigger.capitalize(), args.command)
     try:
         report, (md_path, csv_path), sent = run_function(settings, Store(settings.db_path), args.command, trigger,
-                                                         start, end, progress=log.info, send=not args.no_email)
+                                                         start, end, progress=log.info, send=not args.no_email,
+                                                         collect=args.collect)
     except ScanBusy:
         log.warning("Another scan is already running. Try again later.")
         return EXIT_BUSY
@@ -263,11 +277,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("scan", help="run one scan now")
     p.add_argument("--scheduled", action="store_true",
                    help="unattended run: longer PDF time limits, recorded as 'scheduled'")
+    p.add_argument("--if-older-than", type=float, metavar="HOURS",
+                   help="only if the last collection is older than this (catch-up at login)")
     p.set_defaults(func=cmd_scan)
 
     p = sub.add_parser("schedule", help="manage the scheduled runs (macOS)")
     p.add_argument("action", choices=["setup", "install", "remove", "status"],
-                   help="setup = all three jobs: daily collection 15:00, scouting Friday 12:00, scanning 1st 12:00")
+                   help="setup = all three jobs: daily collection 09:00, scouting Friday 12:00, scanning 1st 12:00")
     p.add_argument("--job", choices=list(schedule.JOBS), default="collect")
     p.add_argument("--time", default="07:00", help="local time, e.g. 07:00 (default)")
     p.add_argument("--weekdays", action="store_true", help="Monday to Friday only")
@@ -289,6 +305,11 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--to", help="last day = Stichtag, e.g. 2026-11-30")
         p.add_argument("--no-email", action="store_true", help="save the report only")
         p.add_argument("--scheduled", action="store_true", help="recorded as a scheduled run")
+        p.add_argument("--collect", choices=["auto", "always", "never"], default="auto",
+                       help="collect before the report: auto = only if the period ends today and the last "
+                            "collection is older than 6 hours (default)")
+        p.add_argument("--if-due", action="store_true",
+                       help="only if the last scheduled report is missing (catch-up at login)")
         p.set_defaults(func=cmd_function)
 
     p = sub.add_parser("report", help="write a report from what was already collected (no new collection)")

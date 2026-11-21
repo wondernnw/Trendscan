@@ -154,7 +154,7 @@ sources:
     url: https://www.heise.de/rss/heise-top-atom.xml
     publisher: heise online
     kind: news
-    max_items: 20
+    max_items: 60             # the whole top feed (about 2–3 days): a missed daily run loses nothing
     origin: Bestand
 
   - id: mit-tr

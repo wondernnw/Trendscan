@@ -1,11 +1,14 @@
 """Scheduled runs on macOS via launchd (the operating system's own scheduler). Three jobs:
 
-  collect   daily       python -m trendscan scan --scheduled       quiet collection, no email
-  scouting  weekly      python -m trendscan scouting --scheduled   Trend Scouting report (Friday 12:00)
-  scanning  monthly     python -m trendscan scanning --scheduled   Quellenscanning report (1st, 12:00)
+  collect   daily 09:00   python -m trendscan scan --scheduled --if-older-than 12    quiet collection, no email
+  scouting  Fri 12:00     python -m trendscan scouting --scheduled --if-due         Trend Scouting report
+  scanning  1st 12:00     python -m trendscan scanning --scheduled --if-due         Quellenscanning report
 
 `install` writes ~/Library/LaunchAgents/<label>.plist and loads it. If the Mac was asleep at the
-chosen time, launchd runs the job when it wakes up (not if it was switched off).
+chosen time, launchd runs the job when it wakes up. If it was switched off, launchd skips the
+time; therefore every job also starts at login (RunAtLoad) and catches up: the collection runs
+if the last one is more than 12 hours old, a report if the last due report is missing.
+Otherwise these login starts end immediately.
 
 The plist contains only paths. The API key stays in .env and is read when the scan starts.
 On Windows or Linux, use Task Scheduler or cron with the same command (see README).
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+from datetime import datetime
 import subprocess
 import sys
 from pathlib import Path
@@ -23,11 +27,13 @@ from .config import DATA_DIR, PROJECT_ROOT
 
 LABEL = "local.trendscan.scan"     # the daily collection (name kept from the first version)
 JOBS = {
-    "collect": {"label": LABEL, "args": ["scan", "--scheduled"], "title": "Daily collection"},
-    "scouting": {"label": "local.trendscan.scouting", "args": ["scouting", "--scheduled"], "title": "Trend Scouting"},
-    "scanning": {"label": "local.trendscan.scanning", "args": ["scanning", "--scheduled"], "title": "Quellenscanning"},
+    "collect": {"label": LABEL, "args": ["scan", "--scheduled", "--if-older-than", "12"], "title": "Daily collection"},
+    "scouting": {"label": "local.trendscan.scouting", "args": ["scouting", "--scheduled", "--if-due"],
+                 "title": "Trend Scouting"},
+    "scanning": {"label": "local.trendscan.scanning", "args": ["scanning", "--scheduled", "--if-due"],
+                 "title": "Quellenscanning"},
 }
-DEFAULTS = {"collect": {"hour": 15, "minute": 0}, "scouting": {"hour": 12, "minute": 0, "weekday": 5},
+DEFAULTS = {"collect": {"hour": 9, "minute": 0}, "scouting": {"hour": 12, "minute": 0, "weekday": 5},
             "scanning": {"hour": 12, "minute": 0, "day": 1}}
 WEEKDAY_NAMES = {0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday",
                  6: "Saturday", 7: "Sunday"}
@@ -86,7 +92,7 @@ def build_plist(hour: int, minute: int, weekdays_only: bool = False,
         "StandardOutPath": str(LOG_DIR / "launchd.log"),
         "StandardErrorPath": str(LOG_DIR / "launchd.log"),
         "ProcessType": "Background",     # low priority: don't slow down interactive work
-        "RunAtLoad": False,              # installing does not start a scan
+        "RunAtLoad": True,               # also at login (and when installed): catch up if the Mac was off
     })
 
 
@@ -138,7 +144,9 @@ def status(job: str = "collect") -> dict | None:
     loaded = _launchctl("print", f"{_domain()}/{JOBS[job]['label']}").returncode == 0
     return {"time": f"{first.get('Hour', 0):02d}:{first.get('Minute', 0):02d}",
             "weekdays_only": isinstance(when, list), "weekday": None if isinstance(when, list) else when.get("Weekday"),
-            "day": None if isinstance(when, list) else when.get("Day"), "loaded": loaded, "path": str(path)}
+            "day": None if isinstance(when, list) else when.get("Day"), "loaded": loaded, "path": str(path),
+            # when the job was set up or last changed: earlier scheduled times are not "missed"
+            "installed": datetime.fromtimestamp(path.stat().st_mtime).astimezone().isoformat()}
 
 
 def describe(job: str, st: dict | None) -> str:

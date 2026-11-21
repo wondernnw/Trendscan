@@ -56,6 +56,81 @@ def default_period(mode: str, today: date | None = None) -> tuple[date, date]:
     return today - timedelta(days=6), today
 
 
+COLLECT_MAX_AGE_H = 6          # before a report for a period ending today: collect if the last one is older
+
+
+def collection_age_h(store: Store, mode: str, now: datetime | None = None) -> float | None:
+    """Hours since the last full collection for this function; None if there was none."""
+    last = store.last_collection(mode)
+    if not last:
+        return None
+    now = now or datetime.now(timezone.utc)
+    return (now - datetime.fromisoformat(last)).total_seconds() / 3600
+
+
+def needs_collection(store: Store, mode: str, end: date, now: datetime | None = None) -> tuple[bool, str]:
+    """Collect before a report? Only if the period ends today and the last collection is older than
+    COLLECT_MAX_AGE_H hours (the daily collection covers everything before today)."""
+    now = now or datetime.now().astimezone()
+    age = collection_age_h(store, mode, now)
+    if end < now.date():
+        return False, "period ended before today: the daily collections already cover it"
+    if age is None:
+        return True, "no collection yet"
+    if age > COLLECT_MAX_AGE_H:
+        return True, f"last collection {age:.0f} h ago"
+    return False, f"last collection {age * 60:.0f} min ago" if age < 1 else f"last collection {age:.1f} h ago"
+
+
+def wants_self_check(mode: str, end: date, today: date | None = None) -> bool:
+    """Scouting self-check: the web search reaches back 7 days, so only for periods ending in that window."""
+    return mode == "scouting" and end >= (today or date.today()) - timedelta(days=6)
+
+
+def last_due(job: str, sched: dict, now: datetime) -> datetime | None:
+    """The most recent scheduled time of a report job at or before `now` (local time)."""
+    hour, minute = (int(x) for x in sched["time"].split(":"))
+    if job == "scouting":
+        target = (sched.get("weekday") or 0) % 7          # launchd: 0 = Sunday … 6 = Saturday
+        for back in range(8):
+            day = now.date() - timedelta(days=back)
+            when = datetime.combine(day, time(hour, minute)).astimezone()
+            if (day.weekday() + 1) % 7 == target and when <= now:
+                return when
+        return None
+    if job == "scanning":
+        d = int(sched.get("day") or 1)
+        this = datetime.combine(now.date().replace(day=d), time(hour, minute)).astimezone()
+        if this <= now:
+            return this
+        prev = (now.date().replace(day=1) - timedelta(days=1)).replace(day=d)
+        return datetime.combine(prev, time(hour, minute)).astimezone()
+    return None
+
+
+def report_due(settings: Settings, mode: str, now: datetime | None = None, sched: dict | None = None) -> tuple[bool, str]:
+    """Is the last scheduled report of this function missing? (catch-up after the Mac was off)
+    Scouting: a Trend_Scouting report with a Stichtag on or after the last scheduled day.
+    Scanning: the Source_Scanning report for the month before the last scheduled day."""
+    from . import schedule
+    now = now or datetime.now().astimezone()
+    sched = sched or schedule.status(mode)
+    if not sched:
+        return False, "no schedule"
+    when = last_due(mode, sched, now)
+    if when is None:
+        return False, "not due yet"
+    if sched.get("installed") and when < datetime.fromisoformat(sched["installed"]):
+        return False, f"last scheduled time {when:%d.%m.%Y %H:%M} was before the job was set up"
+    stichtage = [date.fromisoformat(p.stem.rsplit("_", 1)[-1]) for p in list_reports(settings.reports_dir)
+                 if p.name.startswith(FILE_PREFIX[mode])]
+    if mode == "scouting":
+        done = any(s >= when.date() for s in stichtage)
+    else:
+        done = (when.date().replace(day=1) - timedelta(days=1)) in stichtage
+    return (not done), f"scheduled {when:%d.%m.%Y %H:%M}: " + ("report exists" if done else "report missing")
+
+
 def finding_date(r: dict) -> str:
     """The date that places a finding in a period: its publication date, or the day TrendScan found
     it (watched pages always: a new link may point to a page with an older date)."""
@@ -110,8 +185,17 @@ class Recommendation(BaseModel):
     refs: list[int]
 
 
+class Highlight(BaseModel):
+    ref: int = Field(description="Number [n] of the publication.")
+    why: str = Field(description="One sentence: why it matters for technology trend management.")
+
+
 class ScanningSynthesis(BaseModel):
-    overview: str = Field(description="Kurzüberblick: the most important insights, 4-8 sentences, with [n].")
+    overview: str = Field(description="Kurzüberblick: the most important insights, 3-6 sentences, with [n].")
+    highlights: list[Highlight] = Field(
+        description="Only the publications that really matter for technology trend management in this period: "
+                    "new versions or editions of reports and radars, new trend signals, major developments. "
+                    "Usually a handful; empty if nothing stands out. Not a list of everything relevant.")
     signals: list[Signal] = Field(description="Interesting new technologies, subtrends or developments relevant "
                                               "for the radar. Empty list if there are none.")
     recommendations: list[Recommendation]
@@ -231,6 +315,9 @@ def _synthesis_prompt(mode: str, sel: Selection, trends: list[dict]) -> str:
     names = {t["id"]: t["name"] for t in trends}
     task = ("""Write the synthesis of a monthly SOURCE SCANNING report (selected sources only):
 - overview: Kurzüberblick of the most important insights.
+- highlights: ONLY the publications that really matter (new report/radar editions, trend signals,
+  major developments): usually a handful. The reader wants to know at a glance whether anything
+  important was published.
 - signals: interesting new technologies, subtrends or developments that could matter for the radar.
 - recommendations: which topics to deep-dive, to check for the radar, or to keep observing.
 - gaps: important research gaps.""" if mode == "scanning" else """Write the synthesis of a TECHNOLOGY TREND SCOUTING report:
@@ -298,7 +385,11 @@ def synthesize(analyzer: GeminiAnalyzer, mode: str, sel: Selection, trends: list
     except (GeminiUnavailable, AnalysisFailed) as exc:
         return None, str(exc)
     ids = {t["id"] for t in trends}
-    result = clean_refs(result, set(range(1, len(sel.relevant) + 1)))
+    valid = set(range(1, len(sel.relevant) + 1))
+    result = clean_refs(result, valid)
+    seen: set[int] = set()
+    result["highlights"] = [h for h in result.get("highlights", [])
+                            if h["ref"] in valid and not (h["ref"] in seen or seen.add(h["ref"]))]
     for group in ("signals", "candidates"):
         for x in result.get(group, []):
             x["trend_ids"] = [t for t in x["trend_ids"] if t in ids]
@@ -337,6 +428,7 @@ class Report:
     summary: str                  # plain text for the email body
     counts: dict
     synthesis_problem: str = ""   # why the Gemini synthesis is missing, if it is
+    collected: str = ""           # what happened before the report: "collected (…)" or "not needed (…)"
 
     @property
     def filename(self) -> str:
@@ -375,6 +467,29 @@ def _finding_entry(r: dict, n: int, names: dict) -> list[str]:
         out.append(f"  - Mögliche Relevanz: {lvl}")
     out.append(f"  - Link: {url or '–'}")
     return [x for x in out if x]
+
+
+def _compact_entry(r: dict, n: int, names: dict, why: str | None = None) -> list[str]:
+    """Two lines per publication: title with link, source, date, flags, radar relation; then what is new
+    (or, for highlights, why it matters)."""
+    f = r["radar"]
+    url = _url(r["url"])
+    title = f"[{_md(r['title'])}]({url})" if url else _md(r["title"])
+    trends = ", ".join(f["trend_ids"])
+    flags = [RELATIONS[f["relation"]] + (f" {trends}" if trends else "")]
+    if f["is_update"]:
+        flags.insert(0, "🔁 neue Version/Aktualisierung")
+    if f["source_type"] == "vendor":
+        flags.append("⚠️ Herstellerangabe")
+    if lvl := _level_line(f):
+        flags.append(lvl)
+    head = f"- **[{n}]** {title} · {_md(r['publisher'] or r['source_name'])}, {_de(finding_date(r))} · {' · '.join(flags)}"
+    return [head, f"  {_md(why) if why else _md(f['what_is_new'])}"]
+
+
+def _fold(summary: str, lines: list[str]) -> list[str]:
+    """A folded section: <details> in the Markdown file; the app shows it as an expander."""
+    return ["<details>", f"<summary>{summary}</summary>", ""] + lines + ["", "</details>", ""]
 
 
 def _missing(problem: str) -> str:
@@ -435,25 +550,47 @@ def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Se
     facts = (f"{n_rel} relevante Veröffentlichungen (davon {updates} neue Versionen/Aktualisierungen, "
              f"{signals} mögliche neue Trendsignale) aus {len(sel.rows)} geprüften Funden; "
              f"{len(sel.waiting)} noch nicht eingeordnet.")
+    rows_cov, gaps = coverage_rows(settings, sel, runs)
+    unreachable = [f"{r['no']} {r['name']}" for r in rows_cov if r["status"].startswith(("❌", "⚪"))]
+    with_news = sorted({r["no"] for r in rows_cov if r["relevant"]})
+    glance = (f"**Auf einen Blick:** {n_rel} relevante neue Veröffentlichungen in {len(with_news)} von "
+              f"{len(entries)} Quellen · {updates} neue Versionen/Aktualisierungen · {signals} mögliche Trendsignale"
+              f" · nicht geprüft/erreichbar: {', '.join(unreachable) or 'keine'}")
     md += ["## 1. Kurzüberblick", ""]
     if not n_rel:
         md.append("**Im Zeitraum wurden in den geprüften Quellen keine neuen relevanten Inhalte gefunden.**")
     else:
         md.append(syn["overview"] if syn else _missing(problem))
-    md += ["", f"_Kennzahlen: {facts}_", ""]
+    md += ["", glance, ""]
 
     md += ["## 2. Neue Veröffentlichungen", ""]
+    by_id = {r["item_id"]: r for r in sel.relevant}
+    by_ref = {n: r for r, n in ((by_id[i], n) for i, n in sel.refs.items())}
+    if syn and syn.get("highlights"):
+        top = [(by_ref[h["ref"]], h["why"]) for h in syn["highlights"]]
+    else:   # without Gemini: new versions, 🔥🔥🔥 and "hoch" relevance
+        top = [(r, None) for r in sel.relevant if r["radar"]["is_update"] or r["radar"]["novelty"] >= 3
+               or "hoch" in (r["radar"]["relevance_financial_markets"], r["radar"]["relevance_central_banks"])]
+    md += ["### Wichtigste Veröffentlichungen", ""]
+    md += [line for r, why in top for line in _compact_entry(r, sel.refs[r["item_id"]], names, why)] \
+        or ["_Im Zeitraum keine herausragenden Veröffentlichungen._" if n_rel else "_Keine._"]
+    md += ["", "### Alle relevanten Veröffentlichungen nach Quelle", ""]
     by_no: dict[str, list[dict]] = defaultdict(list)
     for r in sel.relevant:
         by_no[str(next((s.get("list_no") for s in sources if s["id"] == r["source_id"]), "") or "")].append(r)
+    quiet = []
     for e in entries:
-        md += [f"### {e['list_no']} · {_md(e['name'])}", ""]
         group = by_no.pop(e["list_no"], [])
-        md += [line for r in group for line in _finding_entry(r, sel.refs[r["item_id"]], names)] \
-            or ["_Keine neuen relevanten Inhalte im Zeitraum._"]
-        md.append("")
+        if not group:
+            quiet.append(f"{e['list_no']} {e['name']}")
+            continue
+        md += _fold(f"{e['list_no']} · {_md(e['name'])} — {len(group)}",
+                    [line for r in group for line in _compact_entry(r, sel.refs[r["item_id"]], names)])
     for rest in by_no.values():          # sources without a number in the source list
-        md += ["### Weitere Quellen", ""] + [line for r in rest for line in _finding_entry(r, sel.refs[r["item_id"]], names)] + [""]
+        md += _fold(f"Weitere Quellen — {len(rest)}",
+                    [line for r in rest for line in _compact_entry(r, sel.refs[r["item_id"]], names)])
+    if quiet:
+        md += [f"Keine neuen relevanten Inhalte im Zeitraum: {_md(', '.join(quiet))}.", ""]
 
     md += ["## 3. Neue Trendsignale", ""]
     if not n_rel:
@@ -471,17 +608,19 @@ def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Se
     md += _recommendations(syn, n_rel, problem)
 
     md += ["", "## 5. Scanabdeckung", ""]
-    rows, gaps = coverage_rows(settings, sel, runs)
-    md += [f"Scans im Zeitraum: {len(runs)} ({', '.join(_de(d) for d in sorted({run['started_at'][:10] for run in runs})) or 'keine'}).", "",
-           "| Nr. | Quelle | Geprüft über | Prüfungen (erfolgreich) | Funde | relevant | Status |",
-           "|---|---|---|---|---|---|---|"]
-    md += [f"| {r['no']} | {_md(r['name'])} | {_md(r['via'])} | {r['checks']} ({r['ok']}) | {r['found']} | "
-           f"{r['relevant']} | {r['status']} |" for r in rows]
+    ok = sum(r["status"].startswith("✅") for r in rows_cov)
+    md += [f"{ok} von {len(rows_cov)} Quellen geprüft und erreichbar; Scans im Zeitraum: {len(runs)} "
+           f"({', '.join(_de(d) for d in sorted({run['started_at'][:10] for run in runs})) or 'keine'}).", ""]
+    md += _fold("Prüfung je Quelle (Tabelle)",
+                ["| Nr. | Quelle | Geprüft über | Prüfungen (erfolgreich) | Funde | relevant | Status |",
+                 "|---|---|---|---|---|---|---|"]
+                + [f"| {r['no']} | {_md(r['name'])} | {_md(r['via'])} | {r['checks']} ({r['ok']}) | {r['found']} | "
+                   f"{r['relevant']} | {r['status']} |" for r in rows_cov])
     md += ["", "## 6. Recherchelücken", ""]
     gaps += _waiting_gap(sel) + _standard_gaps("scanning") + list((syn or {}).get("gaps", []))
     md += [f"- {g}" for g in gaps]
     md += ["", "_Vollständige Liste aller Funde des Zeitraums (inkl. nicht relevanter): Fundliste (CSV)._"]
-    summary = _plain(syn["overview"] if syn else "") + "\n\n" + facts
+    summary = _plain(syn["overview"] if syn else "") + "\n\n" + _plain(glance.replace("**", ""))
     return "\n".join(md) + "\n", summary.strip()
 
 
@@ -570,10 +709,11 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
     md += _recommendations(syn, n_rel, problem)
 
     md += ["", "## 6. Quellenverzeichnis", ""]
-    for r in sel.relevant:
-        md.append(f"{sel.refs[r['item_id']]}. {_md(r['title'])}. {_md(r['publisher'] or r['source_name'])}, "
-                  f"{_de(finding_date(r))}. {_url(r['url']) or '–'}")
-    if not sel.relevant:
+    if sel.relevant:
+        md += _fold(f"{len(sel.relevant)} nummerierte Quellen",
+                    [f"{sel.refs[r['item_id']]}. {_md(r['title'])}. {_md(r['publisher'] or r['source_name'])}, "
+                     f"{_de(finding_date(r))}. {_url(r['url']) or '–'}" for r in sel.relevant])
+    else:
         md.append("_Keine._")
 
     md += ["", "## 7. Recherchelücken und offene Fragen", ""]
@@ -587,13 +727,14 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
 
     md += ["", "## Anhang: Suchprotokoll", ""]
     dropped = sum((run["report"] or {}).get("web_dropped", 0) for run in runs)
-    md += [f"- Scans im Zeitraum: {len(runs)}; geprüfte Quellen und Suchanfragen: {len(checks)}; "
-           f"verworfene Treffer außerhalb der Qualitätsquellen: {dropped}."]
+    log_lines = [f"- Scans im Zeitraum: {len(runs)}; geprüfte Quellen und Suchanfragen: {len(checks)}; "
+                 f"verworfene Treffer außerhalb der Qualitätsquellen: {dropped}."]
     if self_check:
-        md.append("- Selbstprüfung auf übersehene Entwicklungen, zusätzliche Suchen: "
-                  + "; ".join(f"{_md(label.split(': ', 1)[-1])}: „{_md(q)}“" for label, q in self_check))
+        log_lines.append("- Selbstprüfung auf übersehene Entwicklungen, zusätzliche Suchen: "
+                         + "; ".join(f"{_md(label.split(': ', 1)[-1])}: „{_md(q)}“" for label, q in self_check))
     else:
-        md.append("- Selbstprüfung auf übersehene Entwicklungen: keine zusätzlichen Suchen nötig oder nicht verfügbar.")
+        log_lines.append("- Selbstprüfung auf übersehene Entwicklungen: keine zusätzlichen Suchen nötig oder nicht verfügbar.")
+    md += _fold("Suchprotokoll anzeigen", log_lines)
     md += ["", "_Vollständige Liste aller Funde des Zeitraums (inkl. nicht relevanter): Fundliste (CSV)._"]
     summary = _plain(syn["executive_summary"] if syn else "") + "\n\n" + facts
     return "\n".join(md) + "\n", summary.strip()

@@ -119,18 +119,26 @@ def report_from_dict(data: dict) -> ScanReport | RadarReport:
 
 def run_function(settings: Settings, store: Store, mode: str, trigger: str, start=None, end=None,
                  analyzer: GeminiAnalyzer | None = None, progress: Callable[[str], None] = lambda msg: None,
-                 sleep: Callable[[float], None] = time.sleep, send: bool = True, now=None):
-    """One run of a function: collect, (scouting) self-check with extra searches, write the report,
-    save it and (send=True) email it. Returns (report, (md_path, csv_path), email_location or None).
-    Raises ScanBusy if another scan is running."""
-    from .report import build_report, coverage_check, default_period, email_report, save_report, select
+                 sleep: Callable[[float], None] = time.sleep, send: bool = True, now=None, collect: str = "auto"):
+    """One run of a function: collect if needed, (scouting) self-check with extra searches, write the
+    report, save it and (send=True) email it. Returns (report, (md_path, csv_path), email_location or None).
+    collect: "auto" (only if the period ends today and the last collection is older than 6 hours),
+    "always" or "never". Raises ScanBusy if another scan is running."""
+    from .report import (build_report, coverage_check, default_period, email_report, needs_collection, save_report,
+                         select, wants_self_check)
     default_start, default_end = default_period(mode, now.date() if now else None)
     start, end = start or default_start, end or default_end
-    progress(f"Sammeln für {mode} …")
-    run_and_record(settings, store, trigger, analyzer=analyzer, progress=progress, sleep=sleep, modes=(mode,))
+    needed, why = needs_collection(store, mode, end, now)
+    if collect == "always" or (collect == "auto" and needed):
+        progress(f"Sammeln für {mode} ({why}) …")
+        run_and_record(settings, store, trigger, analyzer=analyzer, progress=progress, sleep=sleep, modes=(mode,))
+        collected = f"neu gesammelt ({why})"
+    else:
+        progress(f"Keine neue Sammlung nötig ({why}).")
+        collected = f"keine neue Sammlung nötig ({why})"
     synth = analyzer or GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model, sleep=sleep, timeout_s=300)
     extra: list[tuple[str, str]] = []
-    if mode == "scouting":
+    if wants_self_check(mode, end, now.date() if now else None):
         progress("Selbstprüfung: übersehene internationale Entwicklungen …")
         extra = coverage_check(synth, select(store, settings, mode, start, end))
         if extra:
@@ -138,6 +146,7 @@ def run_function(settings: Settings, store: Store, mode: str, trigger: str, star
                            modes=("scouting",), extra_queries=extra, queries_only=True)
     progress("Bericht schreiben …")
     report = build_report(settings, store, mode, start, end, analyzer=synth, now=now, self_check=extra)
+    report.collected = collected
     paths = save_report(report, settings.reports_dir)
     location = email_report(settings, report) if send else None
     return report, paths, location

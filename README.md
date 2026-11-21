@@ -13,8 +13,13 @@ Tool of the Technology Trend & Innovation Management team for two functions:
 Focus areas: **Data & AI, Digital Transformation, Finanztechnologien, Distributed Ledger Technology (DLT),
 Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification, never a search filter.
 
-* **Daily collection** (15:00, no email): feeds only show their newest entries, so TrendScan collects
+* **Daily collection** (09:00, no email): feeds only show their newest entries, so TrendScan collects
   every day; the reports select their period afterwards.
+* **Mac switched off?** launchd skips a time when the Mac is off (after sleep it runs on wake). So every
+  job also starts at login and catches up: the collection if the last one is more than 12 hours old,
+  a report if the last scheduled report is missing. Times before a job was set up never count as missed.
+* **Before a report** TrendScan collects only if the period ends today and the last collection is more
+  than 6 hours old; the scouting self-check runs whenever the period reaches into the last 7 days.
 * **Classification per finding** (Gemini, ~20 findings per request, cached): technology area; relation
   to the radar (Neuer Trend · Teiltrend · Obertrend · Verwandter Trend · Bestehender Trend · nicht
   relevant) with trend IDs and reasoning; "Was ist neu" (facts per the source) separate from "Warum
@@ -38,15 +43,23 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
 > descriptions are sent to Gemini. On the free tier Google may use submitted content to improve
 > its products. Gemini's own Google Search is not part of the free tier (tested 20 Nov 2026).
 
+### The app
+
+A reader for both functions (switch in the sidebar). At the top, the **latest report** of the
+selected function, with a selection of older reports and downloads (report .md, finding list .csv).
+Below, the **findings** collected since, with filters. Creating a report by hand is the exception
+(a special period, or repeating a failed report): "Create a report for a special period" under the
+report. Schedules are set in the sidebar (⏰ Schedules).
+
 ### Commands
 
 ```bash
-streamlit run app.py                              # the app: switch between the two functions
+streamlit run app.py                              # the app: latest report, older reports, findings
 python -m trendscan scan                          # collect now for both functions (no email)
 python -m trendscan scanning [--from 2026-11-01 --to 2026-11-30] [--no-email]
-python -m trendscan scouting [--from … --to …] [--no-email]
+python -m trendscan scouting [--from … --to …] [--no-email] [--collect auto|always|never]
 python -m trendscan report --mode scanning|scouting [--from … --to …] [--email]   # report only, no collection
-python -m trendscan schedule setup                # daily collection 15:00, scouting Fri 12:00, scanning 1st 12:00
+python -m trendscan schedule setup                # daily collection 09:00, scouting Fri 12:00, scanning 1st 12:00
 python -m trendscan schedule status
 ```
 
@@ -79,7 +92,7 @@ python -m pytest -v         # offline tests (fake feeds + fake Gemini)
 
 ```bash
 python -m trendscan schedule setup                                  # all three jobs with the default times
-python -m trendscan schedule install --job collect --time 15:00     # daily collection (no email)
+python -m trendscan schedule install --job collect --time 09:00     # daily collection (no email)
 python -m trendscan schedule install --job scouting --time 12:00    # Trend Scouting, Fridays
 python -m trendscan schedule install --job scanning --time 12:00    # Quellenscanning, 1st of the month
 python -m trendscan schedule status

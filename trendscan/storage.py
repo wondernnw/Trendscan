@@ -477,6 +477,18 @@ class Store:
             out.append(d)
         return out
 
+    def last_collection(self, mode: str) -> str | None:
+        """When the last full collection for this function finished (UTC ISO), or None.
+        Self-check runs (only a few extra searches) and runs of the evidence pipeline do not count."""
+        with self._conn() as c:
+            rows = c.execute("SELECT finished_at, report FROM scan_runs WHERE status = 'ok' AND report LIKE '%source_log%' "
+                             "ORDER BY run_id DESC LIMIT 200").fetchall()
+        for r in rows:
+            rep = json.loads(r["report"])
+            if not rep.get("queries_only") and mode in rep.get("modes", ["scanning", "scouting"]):
+                return r["finished_at"]
+        return None
+
     def recent_runs(self, limit: int = 10) -> list[dict]:
         with self._conn() as c:
             rows = c.execute("SELECT * FROM scan_runs ORDER BY run_id DESC LIMIT ?", (limit,)).fetchall()

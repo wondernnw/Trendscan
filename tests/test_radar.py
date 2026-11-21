@@ -340,3 +340,44 @@ def test_old_classifications_count_as_waiting_until_reclassified(env):
     assert row["radar"] is None and row["radar_status"] == "outdated"
     run(settings, store, modes=("scanning",))
     assert next(r for r in store.radar_inbox() if r["item_id"] == "feed:1")["radar"]["relation"]
+
+
+def test_update_needs_a_sign_of_an_edition():
+    from trendscan.radar import is_real_update
+    assert is_real_update(item(1, title="Financial Stability Review, November 2026"))
+    assert is_real_update(item(2, title="ENISA Threat Landscape 2026"))
+    assert is_real_update(item(3, title="Technical guidance updated for NIS2"))
+    assert is_real_update(item(4, channel="watch", source_id="w:x:upd20261121", title="Aktualisiert: Radar"))
+    plain = item(5, title="Banks test agentic payments")
+    plain.summary = "A new study on payments."
+    assert not is_real_update(plain)
+    d = postprocess(finding(1, is_update=True), {"QC"}, plain)
+    assert d["is_update"] is False                                   # Gemini said update, no edition sign
+
+
+def test_prompt_classifies_developments_not_publications():
+    prompt = build_batch_prompt([item(1)], TRENDS)
+    assert "never the publication itself" in prompt and "is never a trend" in prompt
+    assert "Not every new publication is relevant" in prompt and "monetary policy" in prompt
+    assert "A publication that is" in prompt and "simply new is NOT an update" in prompt
+
+
+def test_a_year_in_the_teaser_is_no_edition_sign():
+    from trendscan.radar import is_real_update
+    news = item(1, title="Banks test agentic payments")
+    news.summary = "In 2026 many banks plan to use agents."
+    assert not is_real_update(news)
+
+
+def test_a_publication_named_as_trend_becomes_related():
+    radar_item = item(1, channel="watch", source_id="w", title="Tech Trend Radar 2026 – Our expert perspective | Munich Re")
+    d = postprocess(finding(1, "new_trend", [], label="Munich Re Tech Trend Radar 2026"), {"QC"}, radar_item)
+    assert d["relation"] == "related" and d["reasoning"].startswith("Publikation zu mehreren")
+    real = postprocess(finding(1, "new_trend", [], label="Physical AI"), {"QC"}, item(2, title="Physical AI is breaking out"))
+    assert real["relation"] == "new_trend"                       # a technology named in the title stays
+
+
+def test_a_short_technology_name_in_a_report_title_stays_a_trend():
+    article = item(3, title="Physical AI is breaking out of the box")
+    article.source_kind = "report"                                    # e.g. a McKinsey insights article
+    assert postprocess(finding(1, "new_trend", [], label="Physical AI"), {"QC"}, article)["relation"] == "new_trend"

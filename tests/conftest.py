@@ -16,6 +16,22 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
+def isolated_logs(tmp_path, monkeypatch):
+    """Tests never write into the real data/logs: the log folder is a temporary one, and handlers a
+    test adds to the "trendscan" logger are removed again afterwards."""
+    import logging
+    from trendscan import schedule
+    monkeypatch.setattr(schedule, "LOG_DIR", tmp_path / "logs")
+    logger = logging.getLogger("trendscan")
+    before = list(logger.handlers)
+    yield
+    for h in logger.handlers[:]:
+        if h not in before:
+            logger.removeHandler(h)
+            h.close()
+
+
+@pytest.fixture(autouse=True)
 def no_network(monkeypatch, request):
     """By default no source reports a revision. Tests that need one replace these again."""
     monkeypatch.setattr(scan_module, "fetch_arxiv_latest", lambda ids, source: [])
