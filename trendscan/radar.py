@@ -63,6 +63,19 @@ def relation_text(relation: str, trend_ids: list[str], names: dict[str, str]) ->
     if not trends:
         return "Bezug zu mehreren Themen (keine einzelne Trend-ID)"
     return f"{RELATIONS[relation]} {trends}"
+# How to tell sub-trends, super-trends and plain developments apart (user decision 2026-11-22):
+# a single product, release or deal is a development IN a trend, never a sub-trend.
+RELATION_RULES = """\
+  existing = a new product, release, pilot, study result, deal, acquisition or event WITHIN a radar
+    trend (e.g. a new world model from Google = existing WM; a vendor buys a decision intelligence
+    platform = existing DI).
+  subtrend = a distinct new SUB-TOPIC of a radar trend that has its own name and can bundle further
+    developments (e.g. agentic payments = subtrend of AIA; audit logs for AI agents = subtrend of
+    AIA/AIG). A single product, release, deal or acquisition is NEVER a subtrend, even if it is new.
+  supertrend = a topic that CONNECTS several radar trends into something new (e.g. tokenised deposits
+    connecting DLT and Open Finance). Name all connected trend ids.
+  related = a content or technological connection to radar trends without being part of them.
+  If unsure between subtrend and existing, choose existing."""
 # Possible trend signal = a really new topic without relation to the radar (user decision 2026-11-22).
 # Sub-trends and super-trends are developments around existing radar trends, not signals.
 SIGNALS = ("new_trend",)
@@ -83,10 +96,11 @@ class Finding(BaseModel):
     ref: int = Field(description="N of the [[item N]] marker this finding is about.")
     relation: Literal["new_trend", "subtrend", "supertrend", "related", "existing", "none"] = Field(
         description="new_trend = relevant technology development WITHOUT relation to the existing radar trends "
-                    "(whether it is a new trend is decided by the team, not by you); subtrend = new aspect within an "
-                    "existing radar trend; supertrend = development connecting several radar trends; related = "
-                    "content or technological connection to radar trends; existing = new development of a trend "
-                    "already on the radar; none = not a relevant technology finding.")
+                    "(whether it is a new trend is decided by the team, not by you); subtrend = distinct new "
+                    "sub-topic of a radar trend with its own name, never a single product, release or deal; "
+                    "supertrend = topic connecting several radar trends into something new; related = content or "
+                    "technological connection to radar trends; existing = new product, release, pilot, deal or "
+                    "event within a radar trend; none = not a relevant technology finding.")
     trend_ids: list[str] = Field(description="Radar trend ids the finding belongs or relates to. Empty if none.")
     reasoning: str = Field(description="One sentence: why this relation to the radar. Do not claim that something "
                                        "is a new trend or belongs on the radar. Empty for none.")
@@ -196,7 +210,9 @@ Rules:
 - Relation to the trend radar (classify AFTER reading; the radar never limits what counts):
   new_trend ONLY for a concrete technology or technological approach that no radar trend covers (this
   means "no relation to existing radar trends", not "a new trend": the team decides that);
-  subtrend, supertrend, related, existing; or none.
+  otherwise one of:
+{RELATION_RULES}
+  or none.
   Before choosing new_trend, check synonyms and close variants of the radar trend names (e.g. "optical
   computing" = PC Photonic Computing, "AI agents" = AIA, "quantum-safe cryptography" = PQC).
   Do NOT use "none" just because no radar trend fits, and do NOT require a link to central banking.

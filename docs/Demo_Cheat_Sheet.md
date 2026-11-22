@@ -4,10 +4,15 @@
 
 ---
 
-## Vor der Sitzung (Di, ca. 12:00)
+## Vorbereitung
 
-- [ ] Die Sammlung um 09:00 ist heute gelaufen. Prüfen: Die Fundliste in der App zeigt Artikel von heute.
+**Mo, 23.11. abends**
+- [ ] Mac **ans Netzteil** und über Nacht nicht zuklappen. Auf Akku schläft der Mac ein, und die Sammlung um 09:00 dauert dann Stunden statt etwa 10 Minuten.
+
+**Di, 24.11., ca. 12:00**
 - [ ] App neu starten: `streamlit run app.py`
+- [ ] **Statusleiste** oben auf der Startseite prüfen: *Daily collection* zeigt **✅ Done today**.
+  - Zeigt sie **⏳ Not yet today**: Der Sonderbericht im nächsten Schritt sammelt vorher selbst. Er dauert dann 3–8 Minuten statt 1 Minute.
 - [ ] **Trend Scouting** → *Create a report for a special period*
   - Zeitraum: **18.11.2026 – 24.11.2026**
   - **Send by email: aus**
@@ -15,7 +20,10 @@
 - [ ] **Quellenscanning** → *Create a report for a special period*
   - Zeitraum: **01.11.2026 – 24.11.2026**
   - Send by email: aus
-- [ ] Beide Berichte überfliegen. Je Bericht **ein** starkes Beispiel zum Zeigen auswählen (ein Trendsignal, eine neue Ausgabe).
+- [ ] Beide Berichte überfliegen und je **ein** starkes Beispiel zum Zeigen auswählen:
+  - Trend Scouting: eine Karte mit **Vertiefen**-Frage; falls vorhanden, ein 🌱 Trendsignal.
+  - Quellenscanning: eine Veröffentlichung unter **Lesenswert**.
+- [ ] Bei einem Bericht **⬇️ Report (.html)** herunterladen und im Browser öffnen. So sieht der E-Mail-Anhang aus.
 - [ ] Die Suche einmal mit einem Begriff ausprobieren, der sicher im Bericht steht (z. B. *Tokenisierung*).
 - [ ] Andere Fenster schließen, die Seitenleiste offen lassen. **Admin nur öffnen, wenn jemand fragt.**
 
@@ -28,41 +36,49 @@
 - TrendScan sammelt täglich, gleicht jeden Fund mit **unserem Trendradar** ab und schreibt zwei Berichte.
 - **Es unterstützt die Entdeckung und ersetzt nicht das Urteil.** Was ein Trend wird, entscheidet das Team.
 
-### 2. Zwei Funktionen (2 Min.) → Seitenleiste, *Function*
+### 2. Zwei Funktionen und der tägliche Ablauf (2 Min.) → Startseite
 | | **Trend Scouting** | **Quellenscanning** |
 |---|---|---|
 | Frage | Was bewegt sich diese Woche in der Technologie? | Haben unsere Quellen etwas Neues veröffentlicht? |
-| Grundlage | Nachrichtenportale aus unserem Portfolio + Websuche (Bing News, 84 Qualitätsseiten) | Berichte, Radare, Journals und Institutionen aus unserem Portfolio |
+| Grundlage | Täglich aktualisierte Nachrichtenquellen aus unserem Portfolio + Websuche (Bing News, 84 Qualitätsseiten) | Berichte, Radare, Journals und Institutionen aus unserem Portfolio |
 | Bericht | wöchentlich, freitags 12:00 | monatlich, am 1. um 12:00 |
 
-- Eine stille **Sammlung jeden Tag um 09:00** bedient beide Funktionen.
-- **⏰ Schedules** kurz zeigen. *Nichts speichern.*
-- Quellenliste: `Quellenportfolio_Tech_Trend_Scouting.md` mit **32 Quellen**; die Spalte *Funktion* zeigt, in welchen Bericht jede Quelle einfließt.
+- **Statusleiste** oben zeigen: Ist die Sammlung heute gelaufen? Wie viele neue Funde kamen dazu? Wann kommt der nächste Bericht?
+- **ℹ️ How TrendScan works** aufklappen. Vier Schritte: **Sammeln** (täglich 09:00, für beide Funktionen) → **Einordnen** (Gemini) → **Bericht** (per E-Mail) → **Das Team entscheidet**.
+- Quellenliste `Quellenportfolio_Tech_Trend_Scouting.md`: **32 Quellen**; ganz oben die **Übersicht nach Funktion**. Regel: täglich aktualisierte Quellen gehören ins Trend Scouting, seltener erscheinende ins Quellenscanning.
 
 ### 3. Trend-Scouting-Bericht (5 Min.) → **📄 Report**
-1. **Executive Summary** und **Auf einen Blick** (Anzahl je Themenfeld).
-2. **Trends und Entwicklungen** ← *der Kern*: jedes Thema genau einmal, als Karte mit Was ist passiert, Warum wichtig, Bezug zum Radar, Reifegrad, Relevanz und – wo es sich lohnt – einer konkreten Frage zum **Vertiefen**.
+1. **Executive Summary** und **Auf einen Blick**: relevante Funde, mögliche Trendsignale, Themen zum Vertiefen, Anzahl je Themenfeld.
+2. **Trends und Entwicklungen** ← *der Kern*. Jedes Thema steht **genau einmal**, als Karte:
+   - *Was ist passiert* (Fakten mit Quellen)
+   - *Warum wichtig* (Einschätzung)
+   - *Bezug zum Radar*
+   - *Reifegrad*
+   - *Relevanz* für Finanzmärkte und Zentralbanken
+   - wo es sich lohnt: eine **konkrete Frage zum Vertiefen**
 3. Zwei Gruppen:
-   - **Mögliche Trendsignale – zur Diskussion im Team**: nur wirklich neue Themen 🌱, ohne Bezug zu bestehenden Radartrends. Ob daraus ein Radartrend wird, entscheidet das Team.
-   - **Entwicklungen in bestehenden Radartrends**: was sich in Trends tut, die wir schon haben, einschließlich 🌿 Teiltrends und 🌳 Obertrends (verbinden mehrere Radartrends).
-4. **Buzzwords**: neue Begriffe, Marketing-Begriffe sind markiert.
-5. Auf eine Quellenangabe **[n]** klicken; sie öffnet die Originalquelle.
+   - **Mögliche Trendsignale – zur Diskussion im Team**: nur **🌱 völlig neue Themen**, ohne Bezug zu bestehenden Radartrends. Steht dort „(0)“, war in dieser Woche nichts wirklich Neues dabei. Das ist ein Ergebnis und kein Fehler.
+   - **Entwicklungen in bestehenden Radartrends**: was sich in unseren Trends tut, einschließlich **🌿 Teiltrend** (neuer Aspekt eines Radartrends) und **🌳 Obertrend** (verbindet mehrere Radartrends).
+4. **Buzzwords**: neue Begriffe; Marketing-Begriffe sind markiert.
+5. Auf eine Quellenangabe **[n]** klicken: Sie öffnet die Originalquelle.
 6. Erwähnen, nicht öffnen: Der **Technische Anhang** am Ende zeigt Methode, Suchprotokoll und Selbstprüfung.
 
-**Selbstprüfung in einem Satz:** Vor dem Bericht sucht Gemini nach wichtigen Entwicklungen der Woche, die noch fehlen, und TrendScan sucht gezielt danach.
+**Selbstprüfung in einem Satz:** Vor dem Bericht fragt TrendScan Gemini, welche wichtigen Entwicklungen der Woche noch fehlen, und sucht gezielt danach.
 
 ### 4. Quellenscanning-Bericht (3 Min.) → *Function* umschalten
-1. **Auf einen Blick**: wie viele neue relevante Veröffentlichungen, neue Ausgaben, mögliche Trendsignale, wie viele mit Vertiefungsempfehlung.
+1. **Auf einen Blick**: neue relevante Veröffentlichungen, neue Ausgaben, mögliche Trendsignale, Anzahl mit Vertiefungsempfehlung.
 2. **Lesenswert – Vertiefung empfohlen**: die wenigen Veröffentlichungen, die sich zum genauen Lesen lohnen, jeweils mit einem **konkreten Hinweis, was man vertiefen sollte**.
-3. **Weitere relevante Veröffentlichungen**: alle übrigen, jede genau einmal und zugeklappt; die Titelzeile ist sichtbar, ein Klick öffnet die Karte. Pro Karte: Worum es geht, Warum interessant, Bezug zum Radar mit Symbol: 🌱 neues Signal (mögliches Trendsignal, zur Diskussion im Team), 🌿 Teiltrend eines Radartrends, 🌳 Obertrend, verbindet mehrere Radartrends.
-4. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …). Sie stehen mit Link zur manuellen Prüfung im Bericht.
+3. **Weitere relevante Veröffentlichungen**: alle übrigen, jede genau einmal und **zugeklappt**. Die Titelzeile ist sichtbar, ein Klick öffnet die Karte mit *Worum es geht*, *Warum interessant* und *Bezug zum Radar*.
+4. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …) und stehen mit Link im Bericht. Ist eine Quelle auffällig lange still, wird sie ebenfalls genannt.
 
-### 5. Funde und Verlauf (2 Min.)
-- **🔎 Findings**: Filter nach Zeitraum, Themenfeld und Relevanz (Finanzmärkte / Zentralbanken); die Reiter zeigen Trendsignale und alle Funde. Download als **.csv** für Excel.
+### 5. E-Mail, Funde und Verlauf (2 Min.)
+- **E-Mail:** Sie enthält den Kurzüberblick mit drei Kennzahlen. Der vollständige Bericht hängt als **HTML-Seite** an und öffnet sich in jedem Browser, auch ohne TrendScan. Die heruntergeladene .html-Datei zeigen.
+- **🔎 Findings**: Filter nach Zeitraum, Themenfeld und Relevanz. Der Reiter **🌱 Possible trend signals** zeigt nur völlig neue Themen. Download als **.csv** für Excel.
 - **Ältere Berichte:** erst Jahr, dann Bericht wählen. **🔍 Search in all reports** findet ein Thema in allen Berichten.
 
 ### 6. Feedback einholen (2 Min.)
-- Sind die Trendsignale nützlich? Zu viele, zu wenige?
+- Sind die Karten verständlich? Fehlt etwas, oder ist etwas zu viel?
+- Sind die Vertiefungsfragen hilfreich?
 - Fehlen Quellen, oder können wir welche weglassen?
 - Wer soll die Berichte per E-Mail bekommen?
 
@@ -74,9 +90,12 @@
 |---|---|
 | Was geht an Gemini? | Nur öffentliche Artikel und die **Namen und Kurzbeschreibungen** der Trends. Keine internen Notizen. Kostenloses Kontingent. |
 | Wie verlässlich ist die Einordnung? | Sie ist eine erste Sortierung, kein Urteil. Sie beruht auf Titel und Teaser. „Warum wichtig“ ist als Einschätzung gekennzeichnet, und die verlinkte Quelle ist immer zum Prüfen da. |
+| Warum gibt es (fast) keine Trendsignale? | Als Trendsignal zählt nur ein **völlig neues Thema** ohne Bezug zum Radar. Teiltrends und Obertrends stehen bei den Entwicklungen. Die Regel ist bewusst streng. Außerdem sammeln wir für die Demo erst seit dem 21.11. |
+| Was heißt Teiltrend, was Obertrend? | 🌿 **Teiltrend**: ein neuer Aspekt eines Radartrends (z. B. Agentic Payments → KI-Agenten). 🌳 **Obertrend**: ein Thema, das mehrere Radartrends verbindet (z. B. tokenisierte Einlagen → DLT und Open Finance). |
+| Warum stehen Fachbegriffe auf Englisch? | Absicht: Begriffe wie *Decision Intelligence* oder *Photonic Computing* bleiben so, wie sie in der Fachwelt und in unserem Radar heißen. |
 | Warum Bing und nicht Google? | Google erlaubt keine automatisierte Suche (robots.txt und Nutzungsbedingungen). Bing News bietet einen RSS-Feed, der für Programme gedacht ist. |
-| Was, wenn der Laptop um 09:00 aus ist? | Die Sammlung wird beim nächsten Anmelden nachgeholt. Die Feeds behalten ihre neuesten Einträge, es geht nichts verloren. |
-| Können wir Quellen ergänzen? | Ja. Erst in die Quellenliste eintragen (mit *Funktion*), dann in die Konfiguration. |
+| Was, wenn der Laptop um 09:00 aus ist? | Die Sammlung wird beim nächsten Anmelden nachgeholt. Die Feeds behalten ihre neuesten Einträge, es geht nichts verloren. Die Statusleiste zeigt, ob die Sammlung heute gelaufen ist. |
+| Können wir Quellen ergänzen? | Ja. Erst in die Quellenliste eintragen (mit *Funktion*), dann in die Konfiguration. Ein Test prüft, dass beides übereinstimmt. |
 | Warum steht bei manchen Quellen „manuell prüfen“? | Diese Websites sperren automatische Zugriffe, und TrendScan respektiert das. |
 | Ersetzt das unser Scouting? | Nein. Es übernimmt das Routine-Lesen, damit das Team mehr Zeit für die Bewertung hat. |
 
@@ -84,9 +103,11 @@
 
 ## Wenn etwas schiefgeht
 - **Gemini pausiert oder antwortet nicht**, während ein Bericht erstellt wird: die mittags vorbereiteten Berichte zeigen; genau dafür sind sie da.
+- **Die Statusleiste zeigt ⚠️ „Took long“:** Der Mac hat während der Sammlung geschlafen. Die Funde sind trotzdem vollständig.
 - **Die App zeigt einen alten Stand:** den Browser-Tab neu laden oder `streamlit run app.py` neu starten.
 - **Jemand möchte einen Bericht live sehen:** Ein Sonderzeitraum dauert etwa 1 Minute. *Send by email* **aus** lassen.
 
 ## Nach der Demo
 - Optional: die Demo-Berichte über ⚙️ Admin → *Delete a report* löschen. Die Funde bleiben erhalten.
 - Die regulären Berichte kommen automatisch: **Trend Scouting am Fr, 27.11., Quellenscanning am 1.12.**
+- Mac freitags um 12:00 und am 1. um 12:00 am Netz lassen, damit die Berichte pünktlich kommen.

@@ -365,6 +365,18 @@ def test_prompt_classifies_developments_not_publications():
     assert "A publication that is" in prompt and "simply new is NOT an update" in prompt
 
 
+def test_a_single_product_or_deal_is_no_subtrend():
+    # User decision 2026-11-22: a sub-trend is a new sub-topic with its own name, not a single product.
+    from trendscan.report import RELATION_HELP, Topic
+    prompt = build_batch_prompt([item(1)], TRENDS)
+    assert radar.RELATION_RULES in prompt
+    assert "NEVER a subtrend" in prompt and "choose existing" in prompt
+    assert "agentic payments = subtrend of AIA" in prompt and "existing WM" in prompt
+    assert "never a single product" in radar.Finding.model_fields["relation"].description
+    assert "never a single product" in RELATION_HELP and "choose existing" in RELATION_HELP
+    assert Topic.model_fields["relation"].description == RELATION_HELP
+
+
 def test_a_year_in_the_teaser_is_no_edition_sign():
     from trendscan.radar import is_real_update
     news = item(1, title="Banks test agentic payments")

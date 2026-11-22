@@ -171,9 +171,11 @@ def _url(u: str) -> str | None:
 # the tool states the relation; whether something becomes a radar trend is the team's decision.
 RelationCode = Literal["new_trend", "subtrend", "supertrend", "related", "existing"]
 Maturity = Literal["Forschung", "Ankündigung", "Pilot", "produktive Anwendung", "unklar"]
-RELATION_HELP = ("relation: new_trend = no relation to existing radar trends; subtrend = new aspect of a radar "
-                 "trend; supertrend = connects several radar trends; related = related to radar trends; "
-                 "existing = development within a radar trend. Never claim that something IS a new trend.")
+RELATION_HELP = ("relation: new_trend = no relation to existing radar trends; subtrend = distinct new sub-topic "
+                 "of a radar trend with its own name, never a single product, release or deal; supertrend = "
+                 "connects several radar trends into something new; related = related to radar trends; "
+                 "existing = new product, release, pilot, deal or event within a radar trend; if unsure "
+                 "between subtrend and existing, choose existing. Never claim that something IS a new trend.")
 
 
 class Assessment(BaseModel):
@@ -323,7 +325,8 @@ to know: which new relevant publications are there, why can they be interesting,
   same topic into one entry), most important first, usually 5-12. For each: title; facts (what happened);
   assessment (why it matters; hypotheses marked as such); relation to the radar with trend ids (new_trend
   ONLY for a really new topic that no radar trend covers = possible trend signal; subtrend, supertrend,
-  related, existing = developments around known radar trends, not trend signals);
+  related, existing = developments around known radar trends, not trend signals; subtrend only for a
+  distinct new sub-topic with its own name, a single product, release or deal is existing);
   maturity with concrete evidence; relevance for financial markets and for central banks (hoch/mittel/
   gering/unklar); deepen: only where a deeper look is really worth it, one concrete question, else empty.
   Never state that something IS a new trend: the team decides that.
