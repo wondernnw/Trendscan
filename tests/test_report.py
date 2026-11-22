@@ -431,3 +431,25 @@ def test_delete_report_removes_report_and_finding_list_only(tmp_path):
         delete_report(outside, tmp_path / "reports")        # never outside the reports folder
     with pytest.raises(ValueError):
         delete_report(folder / "notes.md", tmp_path / "reports")
+
+
+def test_old_findings_are_pruned_but_watched_links_and_recent_findings_stay(env):
+    from trendscan.__main__ import prune_old_findings
+    settings, store = env
+    old = add(store, 1, "2024-01-10T00:00:00+00:00", f("existing"))
+    new = add(store, 2, "2026-11-20T00:00:00+00:00", f("existing"))
+    store.add_watch_links("neurips", ["https://papers.nips.cc/paper_files/paper/2023"])
+    old_run, new_run = store.start_run("scheduled"), store.start_run("scheduled")
+    with store._conn() as c:
+        c.execute("UPDATE items SET first_seen='2024-01-10T00:00:00+00:00' WHERE item_id=?", (old.item_id,))
+        c.execute("UPDATE scan_runs SET started_at='2024-01-10T09:00:00+00:00' WHERE run_id=?", (old_run,))
+    preview = store.prune("2024-11-21T00:00:00+00:00", dry_run=True)
+    assert (preview["items"], preview["radar"], preview["scan_runs"]) == (1, 1, 1)
+    assert store.item_by_url(old.url)                                    # dry run deletes nothing
+    assert prune_old_findings(replace(settings, keep_findings_days=0), store) == {}   # 0 = keep forever
+    counts = prune_old_findings(replace(settings, keep_findings_days=730), store)
+    assert (counts["items"], counts["radar"], counts["scan_runs"]) == (1, 1, 1)
+    assert not store.item_by_url(old.url) and store.item_by_url(new.url)
+    assert [r["item_id"] for r in store.radar_inbox()] == [new.item_id]
+    assert store.watch_seen("neurips") == {"https://papers.nips.cc/paper_files/paper/2023"}   # baseline kept
+    assert [r["run_id"] for r in store.recent_runs(10)] == [new_run]

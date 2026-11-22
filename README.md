@@ -46,6 +46,10 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   two entries with the same number: the news in scouting, the reports in scanning (Finextra Research,
   Google M-Trends, InfoQ Trends Reports, NIST Publications). The scanning report names the news
   portals in its scan coverage, so every entry of the portfolio is accounted for.
+* **Old findings**: findings TrendScan found more than 2 years ago are deleted after each daily
+  collection (`TRENDSCAN_KEEP_FINDINGS_DAYS`, default 730; 0 = keep forever). The reports and their
+  finding lists (.csv, all findings of the period) keep them. The known links of watched pages stay,
+  so old editions never come back as new.
 * **Switched-off sources** (`enabled: false` in sources.yaml): their findings belong to no function and
   disappear from reports and app; they stay in the database and come back if the source is switched on.
 * **Vertiefung sources** (priority in the reference list): checked daily too; their single papers are
@@ -108,6 +112,7 @@ Get a free key in Google AI Studio → *Get API key*. `.env` is git-ignored; nev
 streamlit run app.py        # opens http://localhost:8501 → click "Run scan"
 python -m trendscan scan    # the same scan from the terminal
 python -m trendscan history # last scans and their results
+python -m trendscan prune --dry-run   # which findings are older than 2 years (deleted after every collection)
 python -m trendscan digest --preview   # what the next email digest would contain
 python -m pytest -v         # offline tests (fake feeds + fake Gemini)
 ```

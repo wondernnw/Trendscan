@@ -465,6 +465,27 @@ class Store:
             c.execute("UPDATE scan_runs SET finished_at=?, status=?, report=?, error=? WHERE run_id=?",
                       (now_iso(), status, json.dumps(report) if report is not None else None, error, run_id))
 
+    def prune(self, before_iso: str, dry_run: bool = False) -> dict[str, int]:
+        """Delete findings TrendScan found before `before_iso`, with everything that refers to them
+        (classification, earlier evidence data), and scan runs started before it. The known links of
+        watched pages (watch_links) are kept: without them old editions would come back as new.
+        Saved reports and finding lists are files and are not touched. Returns counts per table."""
+        old = "SELECT item_id FROM items WHERE first_seen < ?"
+        steps = [("radar", f"item_id IN ({old})"), ("analyses", f"item_id IN ({old})"),
+                 ("documents", f"item_id IN ({old})"), ("document_versions", f"item_id IN ({old})"),
+                 ("version_changes", f"item_id IN ({old})"),
+                 ("edition_links", f"new_item_id IN ({old}) OR old_item_id IN ({old})"),
+                 ("items", "first_seen < ?"), ("scan_runs", "started_at < ?")]
+        counts: dict[str, int] = {}
+        with self._conn() as c:
+            for table, where in steps:
+                args = (before_iso,) * where.count("?")
+                if dry_run:
+                    counts[table] = c.execute(f"SELECT COUNT(*) FROM {table} WHERE {where}", args).fetchone()[0]
+                else:
+                    counts[table] = c.execute(f"DELETE FROM {table} WHERE {where}", args).rowcount
+        return counts
+
     def runs_between(self, start_iso: str, end_iso: str) -> list[dict]:
         """Scans that started in [start_iso, end_iso), oldest first, with their report."""
         with self._conn() as c:

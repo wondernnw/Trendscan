@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from logging.handlers import RotatingFileHandler
 
 from . import schedule
@@ -104,6 +104,39 @@ def cmd_scan(args) -> int:
         log.warning("Gemini paused: %s", r.gemini_stopped)
     if args.scheduled and settings.pipeline != "radar":
         make_digest(settings, store)      # evidence pipeline only; the radar pipeline emails reports instead
+    if settings.pipeline == "radar":
+        prune_old_findings(settings, store)
+    return EXIT_OK
+
+
+def prune_old_findings(settings, store: Store, days: int | None = None, dry_run: bool = False) -> dict[str, int]:
+    """Findings older than `keep_findings_days` are deleted; the reports and their finding lists keep them."""
+    days = settings.keep_findings_days if days is None else days
+    if days <= 0:
+        return {}
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    try:
+        counts = store.prune(cutoff, dry_run=dry_run)
+    except Exception:
+        log.exception("Deleting old findings failed")      # never fails the collection itself
+        return {}
+    if counts.get("items") or counts.get("scan_runs"):
+        log.info("%s findings and %d scan logs older than %d days (found before %s)%s.",
+                 counts.get("items", 0), counts.get("scan_runs", 0), days, cutoff[:10],
+                 " would be deleted" if dry_run else " deleted; reports keep them")
+    return counts
+
+
+def cmd_prune(args) -> int:
+    settings = load_settings()
+    setup_logging(settings.gemini_api_key, settings.smtp_password)
+    days = args.days if args.days is not None else settings.keep_findings_days
+    if days <= 0:
+        print("Keeping findings forever (TRENDSCAN_KEEP_FINDINGS_DAYS=0). Nothing to do.")
+        return EXIT_OK
+    counts = prune_old_findings(settings, Store(settings.db_path), days, args.dry_run)
+    if not (counts.get("items") or counts.get("scan_runs")):
+        print(f"No findings older than {days} days.")
     return EXIT_OK
 
 
@@ -288,6 +321,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--time", default="07:00", help="local time, e.g. 07:00 (default)")
     p.add_argument("--weekdays", action="store_true", help="Monday to Friday only")
     p.set_defaults(func=cmd_schedule)
+
+    p = sub.add_parser("prune", help="delete findings older than TRENDSCAN_KEEP_FINDINGS_DAYS (default 730); "
+                                     "reports keep them. Also done after every collection")
+    p.add_argument("--days", type=int, help="override the age limit for this run")
+    p.add_argument("--dry-run", action="store_true", help="only show what would be deleted")
+    p.set_defaults(func=cmd_prune)
 
     p = sub.add_parser("history", help="show the last scans")
     p.add_argument("--limit", type=int, default=10)

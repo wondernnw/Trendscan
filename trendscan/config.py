@@ -43,6 +43,7 @@ class Settings:
     # Scheduled scans run unattended, so slow PDF servers can be given more time.
     scheduled_pdf_timeout_seconds: float = 300
     scheduled_doc_seconds_per_scan: float = 1200
+    keep_findings_days: int = 730      # findings found longer ago are deleted (reports keep them); 0 = never
     db_path: Path = DATA_DIR / "trendscan.db"
     sources_file: Path = CONFIG_DIR / "sources.yaml"
     profiles_file: Path = CONFIG_DIR / "trend_profiles.yaml"   # evidence pipeline only
@@ -87,6 +88,7 @@ def load_settings() -> Settings:
                                                     Settings.scheduled_pdf_timeout_seconds)),
         scheduled_doc_seconds_per_scan=float(env.get("TRENDSCAN_SCHEDULED_DOC_SECONDS_PER_SCAN",
                                                      Settings.scheduled_doc_seconds_per_scan)),
+        keep_findings_days=int(env.get("TRENDSCAN_KEEP_FINDINGS_DAYS", Settings.keep_findings_days)),
         db_path=Path(env.get("TRENDSCAN_DB_PATH", Settings.db_path)),
         email_mode=env.get("TRENDSCAN_EMAIL_MODE", Settings.email_mode).strip().lower(),
         email_to=tuple(a.strip() for a in env.get("TRENDSCAN_EMAIL_TO", "").split(",") if a.strip()),
