@@ -7,7 +7,7 @@ Tool of the Technology Trend & Innovation Management team for two functions:
 | Question | Is there anything relevant and new in our selected sources? | Which new technology trends and signals are out there? |
 | Where | The rarely publishing sources of `reference/Quellenportfolio_Tech_Trend_Scouting.md` (32 entries incl. 7 team additions in section 8, e.g. ECB and BIS publications; its column "Funktion" documents the split): reports, radars, journals, institutions; feeds and watched overview pages; 5 sources cannot be read automatically and are listed as "manuell prüfen"; no free web search | The news portals of the source portfolio (MIT TR, IEEE Spectrum, heise, Hacker News, Hugging Face Daily Papers, Finextra, Google Threat Intelligence blog, InfoQ, NIST News), free web search in the five areas (Bing News per area, per radar trend and open queries; only quality sites) |
 | Looks for | New publications, **new versions and substantial updates** of studies, reports and radars | Breakthroughs, research, start-ups, open source, new applications, adoption |
-| Report | `Source_Scanning_<Stichtag>.md`: Kurzüberblick · Neue Veröffentlichungen · Neue Trendsignale · Empfehlungen · Scanabdeckung · Recherchelücken | `Trend_Scouting_<Stichtag>.md`: Executive Summary · Technologieentwicklungen · Trendkandidaten/Teiltrends · Buzzwords · Empfehlungen · Quellenverzeichnis · Recherchelücken |
+| Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (each once: first "Lesenswert – Vertiefung empfohlen" with a concrete hint what to deepen, then the others; each with why it is interesting and its radar relation incl. possible trend signals) · Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends) · Buzzwords · Quellenverzeichnis |
 | Schedule | 1st of the month, 12:00, for the previous month | Fridays 12:00, for the last 7 days (with a self-check for missed developments) |
 
 Focus areas: **Data & AI, Digital Transformation, Finanztechnologien, Distributed Ledger Technology (DLT),
@@ -21,19 +21,28 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
 * **Before a report** TrendScan collects only if the period ends today and the last collection is more
   than 6 hours old; the scouting self-check runs whenever the period reaches into the last 7 days.
 * **Classification per finding** (Gemini, ~20 findings per request, cached): technology area; relation
-  to the radar (Kein Bezug zu bestehenden Radartrends · Teilaspekt von · Verbindet · Bezug zu ·
+  to the radar (Neues Signal (kein Bezug zu bestehenden Radartrends) · Teiltrend von · Obertrend, verbindet · Bezug zu ·
   Entwicklung in · nicht relevant; whether something becomes a radar trend is the team's decision) with trend IDs and reasoning; "Was ist neu" (facts per the source) separate from "Warum
   interessant" (assessment); maturity (Forschung · Ankündigung · Pilot · produktiv); vendor claims;
   new version/update; relevance for financial markets and central banks (hoch/mittel/gering/unklar).
-* **Report layout**: main part for the team (summary, most important items, possible trend signals,
-  recommendations as Vertiefen / Fürs Trendradar prüfen / Beobachten, at most 3 open questions, one
-  piece of information per line, citations [n] link to the source); method, coverage table, search log
-  and method limits in a folded "Technischer Anhang" at the end.
+* **Report layout**: main part for the team, one piece of information per line, citations [n] link to
+  the source. Quellenscanning: every relevant publication once with "Warum interessant" and the radar
+  relation; the few worth a deep dive come first, with a concrete "Vertiefen" hint; the others follow as
+  folded cards (title line visible; 🌱 neues Signal, 🌿 Teiltrend, 🌳 Obertrend). Trend Scouting: the same
+  logic, each topic once as a card (Was ist passiert · Warum wichtig · Bezug zum Radar · Reifegrad ·
+  Relevanz · Vertiefen as a concrete question where worth it), grouped as "Mögliche Trendsignale – zur
+  Diskussion im Team" (only really new topics, 🌱) and "Entwicklungen in bestehenden Radartrends" (incl.
+  🌿 Teiltrend, 🌳 Obertrend). A possible trend signal is always a new topic without relation to the radar;
+  the app tab and the key figures count the same. Method, coverage table, search log and method
+  limits in a folded "Technischer Anhang" at the end.
 * **Reports**: TrendScan writes everything exact from the stored findings (titles, dates, links,
   numbered sources, coverage of every source, "keine neuen relevanten Inhalte"); Gemini writes only the
   synthesis and may cite only existing numbers. Reports are final versions (no DRAFT/APPROVED); creating
   one again for the same Stichtag replaces it. Each report is saved in `data/reports/` with a finding
-  list (CSV) and emailed (summary in the body, report and list attached). No artificial limits on the
+  list (CSV) and emailed. The email is designed (key figures, the overview with clickable sources) and
+  carries the report as a designed **HTML page** (opens in any browser, offline, printable; also a
+  download in the app) plus the finding list (.csv). Its button "TrendScan öffnen" appears only if
+  `TRENDSCAN_APP_URL` is an address colleagues can reach (not localhost). No artificial limits on the
   number of findings.
 * **Scan rhythm vs. publication cadence**: every source is checked daily, whatever its cadence; only
   what is new is reported, so a yearly report is found on the day it appears. The cadence from the
@@ -45,7 +54,7 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   monthly Quellenscanning; one daily collection serves both. Sources with news and big reports have
   two entries with the same number: the news in scouting, the reports in scanning (Finextra Research,
   Google M-Trends, InfoQ Trends Reports, NIST Publications). The scanning report names the news
-  portals in its scan coverage, so every entry of the portfolio is accounted for.
+  portals in its technical appendix, so every entry of the portfolio is accounted for.
 * **Old findings**: findings TrendScan found more than 2 years ago are deleted after each daily
   collection (`TRENDSCAN_KEEP_FINDINGS_DAYS`, default 730; 0 = keep forever). The reports and their
   finding lists (.csv, all findings of the period) keep them. The known links of watched pages stay,
@@ -68,7 +77,11 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
 
 ### The app
 
-A reader for both functions (switch in the sidebar). At the top, the **latest report** of the
+A reader for both functions (switch in the sidebar). At the very top, a **status bar**: has today's
+daily collection run (or is it running), how many new findings it brought (classified, waiting for
+Gemini, sources not reachable), and when the next collection and the next report come; a failed run
+or a Gemini pause shows a warning. **ℹ️ How TrendScan works** explains the four steps with the
+actual schedule times. Below, the **latest report** of the
 selected function; older reports are chosen by year, then report, and downloaded with their
 finding list (.csv). **🔍 Search in all reports** lists every report that mentions a term (with the
 matching lines) and opens it. Reports are kept in one folder per year: `data/reports/2026/…`.

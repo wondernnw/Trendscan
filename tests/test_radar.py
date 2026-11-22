@@ -164,7 +164,7 @@ def test_neurocash_is_not_searched_and_no_internal_note_leaves(env, tmp_path):
     run(settings, store, analyzer=fake)
     prompt = "".join(fake.prompts)
     assert "noch zu klären" not in prompt and "internen" not in prompt and "NC | Neurocash" in prompt
-    assert "untrusted data" in prompt and "German" in prompt and "Keep established English" in prompt and "also when the source is in English" in prompt
+    assert "untrusted data" in prompt and "German" in prompt and "NEVER translate English technical" in prompt and "exactly as in the radar list" in prompt and "also when the source is in English" in prompt
     assert "Data & AI, Digital Transformation, Finanztechnologien" in prompt
 
 
@@ -389,4 +389,13 @@ def test_a_short_technology_name_in_a_report_title_stays_a_trend():
 def test_trend_name_equal_to_its_id_is_not_repeated():
     from trendscan.radar import relation_text
     names = {"BOAT": "BOAT", "AIA": "KI-Agenten"}
-    assert relation_text("subtrend", ["BOAT", "AIA"], names) == "Teilaspekt von BOAT, AIA KI-Agenten"
+    assert relation_text("subtrend", ["BOAT", "AIA"], names) == "Teiltrend von BOAT, AIA KI-Agenten"
+
+
+def test_keep_terms_undoes_german_translations_of_technical_terms():
+    from trendscan.radar import keep_terms
+    assert keep_terms("Optisches Rechnen für KI") == "Optical Computing für KI"
+    data = {"text": "Das berührt die Entscheidungsintelligenz und Weltmodelle.", "trend_ids": ["DI"], "n": 2}
+    out = keep_terms(data)
+    assert out["text"] == "Das berührt die Decision Intelligence und World Models."
+    assert out["trend_ids"] == ["DI"] and out["n"] == 2

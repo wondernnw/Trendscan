@@ -44,8 +44,8 @@ MODE_NAMES = {"scanning": "Quellenscanning", "scouting": "Trend Scouting"}
 
 # How a finding relates to the radar. The tool states the relation only; whether something is a new
 # trend for the radar is decided by the team, so "new_trend" reads "no relation to existing radar trends".
-RELATIONS = {"new_trend": "Kein Bezug zu bestehenden Radartrends", "subtrend": "Teilaspekt von",
-             "supertrend": "Verbindet", "related": "Bezug zu", "existing": "Entwicklung in",
+RELATIONS = {"new_trend": "Neues Signal (kein Bezug zu bestehenden Radartrends)", "subtrend": "Teiltrend von",
+             "supertrend": "Obertrend, verbindet", "related": "Bezug zu", "existing": "Entwicklung in",
              "none": "nicht relevant"}
 
 
@@ -56,14 +56,16 @@ def trend_label(trend_id: str, names: dict[str, str]) -> str:
 
 
 def relation_text(relation: str, trend_ids: list[str], names: dict[str, str]) -> str:
-    """'Teilaspekt von AIA KI-Agenten', 'Verbindet AIA KI-Agenten, DLT …', 'Kein Bezug zu bestehenden Radartrends'."""
+    """'Teiltrend von AIA KI-Agenten', 'Obertrend, verbindet AIA KI-Agenten, DLT …', 'Neues Signal (…)'."""
     trends = ", ".join(trend_label(t, names) for t in trend_ids)
     if relation in ("new_trend", "none"):
         return RELATIONS[relation]
     if not trends:
         return "Bezug zu mehreren Themen (keine einzelne Trend-ID)"
     return f"{RELATIONS[relation]} {trends}"
-SIGNALS = ("new_trend", "subtrend", "supertrend")          # possible new trend signals
+# Possible trend signal = a really new topic without relation to the radar (user decision 2026-11-22).
+# Sub-trends and super-trends are developments around existing radar trends, not signals.
+SIGNALS = ("new_trend",)
 AREAS = {"data_ai": "Data & AI", "digital_transformation": "Digital Transformation",
          "fintech": "Finanztechnologien", "dlt": "Distributed Ledger Technology (DLT)",
          "cybersecurity": "Cybersecurity"}
@@ -125,9 +127,36 @@ def trend_lines(trends: list[dict]) -> str:
 
 
 LANGUAGE_RULE = ("Language: write ALL text fields in clear, factual German, also when the source is in English "
-                 "(translate the content, do not copy English sentences). Keep established English technical and "
-                 "domain terms (e.g. \"Tool Calling\", \"World Models\", \"Post-Quantum\", \"Tokenisation\", "
-                 "\"Open Finance\"); do not force-translate such terms. Titles of publications stay as they are.")
+                 "(translate the content, do not copy English sentences). NEVER translate English technical and "
+                 "domain terms into German; keep them in English (e.g. \"Decision Intelligence\", \"Tool Calling\", "
+                 "\"World Models\", \"Post-Quantum\", \"Tokenisation\", \"Open Finance\", \"Agentic AI\"). "
+                 "Write radar trend names exactly as in the radar list. Titles of publications stay as they are.")
+
+# Safety net: German renderings of English technical terms that Gemini still produces now and then.
+TERM_FIXES = [(re.compile(p), r) for p, r in (
+    (r"\bEntscheidungsintelligenz\b", "Decision Intelligence"),
+    (r"\bWeltmodell(?:e|en)\b", "World Models"),
+    (r"\bWeltmodells?\b", "World Model"),
+    (r"\bPhotonische[ns]? (?:Rechnen|Computing)\b", "Photonic Computing"),
+    (r"\bOptische[ns]? (?:Rechnen|Computing)\b", "Optical Computing"),
+    (r"\bHeterogene[ns]? (?:Rechnen|Computing)\b", "Heterogeneous Computing"),
+    (r"\b[Oo]ffene[ns]? Finanzwesens?\b", "Open Finance"),
+    (r"\bGrüne[ns]? IT\b", "Green IT"),
+    (r"\bBürgerentwickler(?:n|innen)?\b", "Citizen Developer"),
+)]
+
+
+def keep_terms(value):
+    """Undo known German translations of English technical terms, in text, lists and dicts."""
+    if isinstance(value, str):
+        for pattern, term in TERM_FIXES:
+            value = pattern.sub(term, value)
+        return value
+    if isinstance(value, list):
+        return [keep_terms(v) for v in value]
+    if isinstance(value, dict):
+        return {k: keep_terms(v) for k, v in value.items()}
+    return value
 
 
 def _item_block(n: int, item: Item) -> str:
@@ -168,6 +197,8 @@ Rules:
   new_trend ONLY for a concrete technology or technological approach that no radar trend covers (this
   means "no relation to existing radar trends", not "a new trend": the team decides that);
   subtrend, supertrend, related, existing; or none.
+  Before choosing new_trend, check synonyms and close variants of the radar trend names (e.g. "optical
+  computing" = PC Photonic Computing, "AI agents" = AIA, "quantum-safe cryptography" = PQC).
   Do NOT use "none" just because no radar trend fits, and do NOT require a link to central banking.
 - Name the radar trend ids for subtrend, supertrend, related and existing; only ids from the list.
 - Keep facts and assessment apart: "what_is_new" only states what the source reports (mark vendor
@@ -225,7 +256,7 @@ EDITION_SOURCES: set[str] = set()   # watched sources whose new links are always
 
 
 def postprocess(f: Finding, trend_ids: set[str], item: Item | None = None) -> dict:
-    d = f.model_dump()
+    d = keep_terms(f.model_dump())
     d.pop("ref")
     edition = item is not None and item.channel == "watch" and item.source_id in EDITION_SOURCES \
         and ":upd" not in item.item_id

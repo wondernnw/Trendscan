@@ -100,19 +100,14 @@ def test_scanning_report_uses_cadence_priority_and_manual_sources(portfolio):
     writer = Writer()
     md = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=writer, now=NOW).markdown
     main = md.split("Technischer Anhang")[0]
-    # Vertiefung: the single paper is listed separately and not summarised; the new issue is a normal publication
-    assert "### Vertiefungsquellen: neue Einzelbeiträge" in main
-    assert "<summary>1 Beiträge anzeigen (Science Journal 1)</summary>" in main
-    alle = main.split("### Alle relevanten")[1].split("### Vertiefungsquellen")[0]
-    assert "Issue 11, 2026" in alle and "Single paper" not in alle
-    assert "Single paper" not in writer.prompts[0] and "Issue 11, 2026" in writer.prompts[0]
-    assert "· 1 Beiträge aus Vertiefungsquellen" in main
-    # quiet sources: expected (rare cadence) vs. nothing new (frequent)
-    assert "Keine neuen relevanten Inhalte im Zeitraum: 5 Blog." in main
-    assert "Keine neue Ausgabe im Zeitraum (seltener Takt, erwartbar): 2 Annual Radar (jährlich), 26 Team Addition (jährlich)." in main
-    # manual source: reminder with link and cadence, not listed as "nothing new"
-    assert "**Bitte manuell prüfen** (nicht automatisch lesbar):" in main
-    assert "- [Closed Site](https://closed.example/) – Takt: unregelmäßig" in main
+    # every relevant publication is listed and assessed, single papers of Vertiefung sources too
+    part = main.split("## 2. Neue relevante Veröffentlichungen")[1].split("## 3.")[0]
+    assert "Issue 11, 2026" in part and "Single paper" in part
+    assert "Single paper" in writer.prompts[0] and "Issue 11, 2026" in writer.prompts[0]
+    # quiet sources are no longer listed in the main part
+    assert "Keine neuen relevanten Inhalte" not in main and "Keine neue Ausgabe im Zeitraum" not in main
+    # manual source: reminder with link in the coverage section
+    assert "- **Bitte manuell prüfen** (Website sperrt automatische Zugriffe): [Closed Site](https://closed.example/)." in main
     appendix = md.split("Technischer Anhang")[1]
     assert "| 26 ¹ | Team Addition | Kern | jährlich |" in appendix and "¹ Ergänzung auf Wunsch des Teams" in appendix
     assert "| 4 | Closed Site | Vertiefung | unregelmäßig | – | 0 (0) | 0 | 0 | ✋ manuell prüfen: HTTP 403 |" in appendix
@@ -123,7 +118,7 @@ def test_a_source_quiet_far_beyond_its_cadence_is_flagged(portfolio):
     with store._conn() as c:     # the daily news source last delivered something 40 days ago
         c.execute("UPDATE items SET first_seen='2026-10-20T00:00:00+00:00' WHERE source_id='news'")
     md = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW).markdown
-    assert "⚠️ Auffällig lange nichts Neues: 1 Daily News" in md
+    assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): 1 Daily News" in md
     assert "seit 41 Tagen nichts Neues (Takt: laufend/täglich)" in md.split("Technischer Anhang")[1]
 
 
@@ -189,10 +184,9 @@ def test_news_streams_run_in_scouting_and_are_named_in_the_scanning_report(portf
     md = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW).markdown
     main, appendix = md.split("Technischer Anhang")
     assert "News one" not in main
-    assert "in 2 von 6 Quellen" in main                   # 7 sources, 5 Blog is in Trend Scouting
-    assert "Keine neuen relevanten Inhalte im Zeitraum: 5 Blog" not in main
+    assert "aus 2 von 6 Quellen" in main                  # 7 sources, 5 Blog is in Trend Scouting
     assert ("Nachrichtenportale aus dem Quellenportfolio werden wöchentlich im Trend Scouting ausgewertet: 5 Blog. "
-            "Bei 1 Daily News – inkl. Security stehen hier nur die Berichte") in main
+            "Bei 1 Daily News – inkl. Security stehen hier nur die Berichte") in appendix
     assert "| 5 | Blog | Kern | unregelmäßig | – | 0 (0) | 0 | 0 | ↪ Nachrichtenstrom, im Trend Scouting ausgewertet |" in appendix
 
 
@@ -222,3 +216,21 @@ def test_function_column_of_the_portfolio_matches_the_configuration():
         expected = {"Trend Scouting": {"scouting"}, "Quellenscanning": {"scanning"}}.get(
             e["function"], {"scouting", "scanning"})
         assert modes == expected, f"Nr. {e['list_no']} {e['name']}: Liste sagt {e['function']!r}, Konfiguration {modes}"
+
+
+def test_overview_by_function_matches_the_function_column():
+    """The grouped overview at the top of the reference list lists every number once, in its function."""
+    import re
+    from pathlib import Path
+    from trendscan.config import load_source_list
+    path = Path(__file__).resolve().parents[1] / "reference" / "Quellenportfolio_Tech_Trend_Scouting.md"
+    _, entries = load_source_list(path)
+    overview = path.read_text(encoding="utf-8").split("## Übersicht nach Funktion")[1].split("\n## ")[0]
+    groups = {}
+    for part in overview.split("\n### ")[1:]:
+        head = part.split(" –")[0].strip()
+        groups[head] = re.findall(r"^- (\d+) ", part, flags=re.M)
+    for e in entries:
+        key = e["function"] if e["function"] in ("Trend Scouting", "Quellenscanning") else "Beide"
+        assert e["list_no"] in groups[key], f"Nr. {e['list_no']} fehlt in der Übersicht unter {key}"
+    assert sorted(n for g in groups.values() for n in g) == sorted(e["list_no"] for e in entries)

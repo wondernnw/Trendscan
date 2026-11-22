@@ -22,7 +22,8 @@ from trendscan import schedule
 from trendscan.config import load_settings, load_trends, load_web_search
 from trendscan.radar import (AREAS, MATURITY, MODE_NAMES, RELATIONS, SIGNALS, SOURCE_TYPES, RadarReport, belongs_to,
                              relation_text)
-from trendscan.report import (FILE_PREFIX, default_period, delete_report, finding_date, in_period, list_reports, load_sources_all,
+from trendscan.html_report import report_html
+from trendscan.report import (FILE_PREFIX, PREFIXES, default_period, delete_report, finding_date, in_period, list_reports, load_sources_all,
                               needs_collection, search_reports, wants_self_check)
 from trendscan.runs import ScanBusy, report_from_dict, run_function
 from trendscan.storage import Store
@@ -111,7 +112,7 @@ def render_schedules() -> None:
 
 
 def saved_reports(mode: str) -> list[Path]:
-    return [p for p in list_reports(settings.reports_dir) if p.name.startswith(FILE_PREFIX[mode])]
+    return [p for p in list_reports(settings.reports_dir) if p.name.startswith(PREFIXES[mode])]
 
 
 def forget_delete() -> None:
@@ -210,6 +211,91 @@ def render_special_report(mode: str) -> None:
                     status.update(label="Another scan is running; try again in a few minutes", state="error")
 
 
+def day_time(dt: datetime | None) -> str:
+    """'today, 09:05', 'yesterday, 09:05', 'tomorrow, 09:00' or 'Fri 27 Nov, 12:00' (local time)."""
+    if dt is None:
+        return "–"
+    dt = dt.astimezone()
+    names = {0: "today", -1: "yesterday", 1: "tomorrow"}
+    delta = (dt.date() - date.today()).days
+    return f"{names[delta] if delta in names else f'{dt:%a %d %b}'}, {dt:%H:%M}"
+
+
+def render_how_it_works() -> None:
+    """Four steps, with the times of the actual schedules."""
+    def when(job: str) -> str:
+        sched = schedule.status(job) if schedule.supported() else None
+        return schedule.describe(job, sched) if sched else "automatic run off"
+
+    with st.expander("ℹ️ How TrendScan works"):
+        st.markdown(
+            f"1. **Collect** ({when('collect')}): TrendScan checks the selected sources of both functions and, "
+            "for Trend Scouting, searches the web (Bing News). New findings are stored. No email.\n"
+            "2. **Classify**: Gemini sorts each new finding: area, relation to the trend radar, maturity, relevance "
+            "for financial markets and central banks. Only public texts and the trend names and short "
+            "descriptions go to Gemini.\n"
+            f"3. **Report**: Trend Scouting covers the last 7 days ({when('scouting')}); Quellenscanning covers "
+            f"the previous month ({when('scanning')}). Both are emailed.\n"
+            "4. **You**: read the report, filter the findings below, or create a report for a special period. "
+            "Whether a topic becomes a radar trend is the team's decision.")
+        st.caption("The Mac must be on. A missed run is caught up when it wakes up or at the next login.")
+
+
+def render_status(mode: str) -> None:
+    """Has today's collection run, what did it bring, when comes the next report?"""
+    runs = store.recent_runs(30)
+    running = next((r for r in runs if r["status"] == "running"), None)
+    full = [r for r in runs if r["status"] == "ok" and r["report"] and "source_log" in r["report"]
+            and not r["report"].get("queries_only") and mode in r["report"].get("modes", [mode])]
+    last = full[0] if full else None
+    failed = next((r for r in runs if r["status"] in ("error", "interrupted")), None)
+    if failed and last and failed["run_id"] < last["run_id"]:
+        failed = None                                    # an older failure, fixed by a later run
+    on = schedule.supported()
+    collect_next = schedule.next_run(schedule.status("collect")) if on else None
+    report_next = schedule.next_run(schedule.status(mode)) if on else None
+    reports = saved_reports(mode)
+
+    c1, c2, c3 = st.columns(3)
+    with c1.container(border=True, height="stretch"):
+        if running:
+            st.metric("Daily collection", "🔄 Running now")
+            st.caption(f"Started {day_time(datetime.fromisoformat(running['started_at']))}. "
+                       "Reload the page later to see its results.")
+        elif last:
+            done = datetime.fromisoformat(last["finished_at"]).astimezone()
+            st.metric("Daily collection", "✅ Done today" if done.date() == date.today() else "⏳ Not yet today")
+            began = datetime.fromisoformat(last["started_at"]).astimezone()
+            span = day_time(began) + (f"–{done:%H:%M}" if done.date() == began.date() and done - began > timedelta(minutes=30)
+                                      else "")
+            st.caption(f"Last: {span}  \nNext: {day_time(collect_next) if collect_next else 'automatic run off'}")
+            if done - began > timedelta(hours=1):
+                st.caption("⚠️ Took long: the Mac was probably asleep. Keep it on power and awake at that time.")
+        else:
+            st.metric("Daily collection", "⏳ None yet")
+            st.caption(f"Next: {day_time(collect_next) if collect_next else 'automatic run off'}")
+    with c2.container(border=True, height="stretch"):
+        rep = last["report"] if last else {}
+        st.metric("New findings (last collection)", rep.get("new", "–") if last else "–")
+        if last:
+            notes = [f"{rep.get('classified', 0)} classified by Gemini"]
+            if rep.get("pending"):
+                notes.append(f"⏳ {rep['pending']} waiting for Gemini")
+            if rep.get("source_errors"):
+                notes.append(f"⚠️ {len(rep['source_errors'])} source(s) or searches not reachable")
+            st.caption("  \n".join(notes))
+    with c3.container(border=True, height="stretch"):
+        st.metric(f"Next {MODE_NAMES[mode]} report", day_time(report_next) if report_next else "Off")
+        st.caption(f"Latest: Stichtag {stichtag(reports[0]):%d.%m.%Y}" if reports else "No report yet")
+
+    if failed:
+        st.warning(f"The run of {day_time(datetime.fromisoformat(failed['started_at']))} did not finish "
+                   f"({failed['status']}): {failed['error'] or 'no details'}. The next run tries again.")
+    if last and last["report"].get("gemini_stopped"):
+        st.warning(f"Gemini paused in the last collection: {last['report']['gemini_stopped']} "
+                   "Waiting findings are classified next time.")
+
+
 # ---------------- sidebar ----------------
 with st.sidebar:
     st.title("🔭 TrendScan")
@@ -266,15 +352,8 @@ if settings.pipeline != "radar":
     st.stop()
 
 st.header(f"{'📚' if mode == 'scanning' else '🧭'} {MODE_NAMES[mode]}")
-runs = store.recent_runs(20)
-running = next((r for r in runs if r["status"] == "running"), None)
-if running:
-    st.info(f"A {running['trigger']} run has been going since {local_time(running['started_at'])}. "
-            "Reload the page later to see its results.")
-last = next((r for r in runs if r["status"] != "running" and r["report"] and "source_log" in r["report"]), None)
-last_report = report_from_dict(last["report"]) if last else None
-if isinstance(last_report, RadarReport) and last_report.gemini_stopped:
-    st.warning(f"Gemini paused in the last run: {last_report.gemini_stopped} Waiting findings are classified next time.")
+render_how_it_works()
+render_status(mode)
 
 def relation(r: dict) -> str | None:
     return r["radar"]["relation"] if r["radar_status"] == "done" and r["radar"] else None
@@ -398,14 +477,17 @@ else:
     path = Path(choice)
     text = path.read_text(encoding="utf-8")
     csv_file = path.with_name(f"Fundliste_{path.stem}.csv")
-    d1, d2, d3 = st.columns([1, 1, 2])
+    d0, d1, d2 = st.columns(3)
     day = f"{stichtag(path):%d.%m.%Y}"
+    d0.download_button(f"⬇️ Report {day} (.html)", report_html(text, mode), file_name=f"{path.stem}.html",
+                       mime="text/html", key=f"dlh_{mode}", width="stretch",
+                       help="Designed report page, opens in any browser – best for sharing")
     d1.download_button(f"⬇️ Report {day} (.md)", text, file_name=path.name, mime="text/markdown", key=f"dl_{mode}",
                        width="stretch")
     if csv_file.exists():
         d2.download_button(f"⬇️ Finding list {day} (.csv)", csv_file.read_bytes(), file_name=csv_file.name,
                            mime="text/csv", key=f"dlc_{mode}", width="stretch")
-    d3.caption(f"File: `{path}`")
+    st.caption(f"File: `{path}`")
     with st.container(height=650, border=True):
         render_report_text(text)
 render_special_report(mode)
@@ -476,7 +558,8 @@ if mode == "scanning":
             with st.expander(f"{name} — {len(items)}"):
                 render_list(items, "")
     with tabs[1]:
-        st.caption("No relation to radar trends yet (🌱), new aspect of a radar trend (🌿), connects several (🌳). "
+        st.caption("Only really new topics without relation to existing radar trends (🌱). Sub-trends (🌿) and super-trends (🌳) "
+                   "are under All. "
                    "Whether it belongs on the radar is the team's decision.")
         render_list(signals, "No new trend signals in this period.")
     with tabs[2]:
@@ -484,7 +567,8 @@ if mode == "scanning":
 else:
     tabs = st.tabs([f"🌱 Possible trend signals ({len(signals)})", "🧭 By area", f"🗂 All ({len(shown)})"])
     with tabs[0]:
-        st.caption("No relation to radar trends yet (🌱), new aspect of a radar trend (🌿), connects several (🌳); "
+        st.caption("Only really new topics without relation to existing radar trends (🌱); sub-trends (🌿) and super-trends (🌳) "
+                   "are under All; "
                    "most novel first. Whether it belongs on the radar is the team's decision.")
         render_list(signals, "No trend candidates in this period.")
     with tabs[1]:

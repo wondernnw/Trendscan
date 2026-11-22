@@ -56,7 +56,7 @@ def test_scanning_shows_report_area_and_three_finding_tabs(app_env):
 def test_switch_to_scouting(app_env):
     at = AppTest.from_file(APP, default_timeout=60).run()
     at.sidebar.radio[0].set_value("scouting").run()
-    assert tab(at, "🌱").label == "🌱 Possible trend signals (1)"
+    assert tab(at, "🌱").label == "🌱 Possible trend signals (0)"     # a sub-trend is no trend signal
     assert any("Web sub four" in t for t in titles(at))
     assert any("Distributed Ledger Technology (DLT) — 1" == e.label for e in at.expander)
 
@@ -78,14 +78,14 @@ def test_latest_report_is_shown_and_older_ones_can_be_picked(app_env):
     settings, store = app_env
     settings.reports_dir.mkdir(parents=True)
     for day, body in (("2026-10-31", "# Oktober-Bericht"), ("2026-11-30", "# November-Bericht")):
-        (settings.reports_dir / f"Source_Scanning_{day}.md").write_text(body, encoding="utf-8")
+        (settings.reports_dir / f"Quellenscanning_{day}.md").write_text(body, encoding="utf-8")
     at = AppTest.from_file(APP, default_timeout=60).run()
     pick = next(s for s in at.selectbox if s.key == "pick_scanning")
-    assert pick.value.endswith("Source_Scanning_2026-11-30.md")             # latest first
+    assert pick.value.endswith("Quellenscanning_2026-11-30.md")             # latest first
     assert any(m.value == "# November-Bericht" for m in at.markdown)
     labels = lambda: [b.proto.label for b in at.get("download_button")]
     assert "⬇️ Report 30.11.2026 (.md)" in labels()
-    pick.set_value(str(settings.reports_dir / "Source_Scanning_2026-10-31.md")).run()
+    pick.set_value(str(settings.reports_dir / "Quellenscanning_2026-10-31.md")).run()
     assert any(m.value == "# Oktober-Bericht" for m in at.markdown)
     assert "⬇️ Report 31.10.2026 (.md)" in labels()                       # buttons follow the selection
 
@@ -97,7 +97,7 @@ def test_special_period_report_can_be_created(app_env, monkeypatch):
     assert not next(c for c in at.checkbox if c.key == "send_scanning").value     # exception: no email by default
     next(b for b in at.button if b.key == "create_scanning").click().run()
     assert not at.exception
-    saved = list(settings.reports_dir.rglob("Source_Scanning_*.md"))
+    saved = list(settings.reports_dir.rglob("Quellenscanning_*.md"))
     assert len(saved) == 1 and saved[0].parent.name == str(date.today().year)     # in the year folder
     assert next(s for s in at.selectbox if s.key == "pick_scanning").value == str(saved[0])   # shown right away
     assert any(c.key == "replace_scanning" for c in at.checkbox)            # asks before replacing
@@ -186,3 +186,28 @@ def test_admin_deletes_a_report_after_confirmation(app_env):
     assert any("Report of Stichtag 08.01.2027 deleted" in s.value for s in at.success)
     assert next(s for s in at.selectbox if s.key == "year_scouting").value == 2026     # last report of 2027 gone
     assert any(m.value == "# A" for m in at.markdown)
+
+
+def test_status_bar_shows_todays_collection_and_next_runs(app_env, monkeypatch):
+    from trendscan import schedule
+    settings, store = app_env
+    run = store.start_run("scheduled")
+    store.finish_run(run, "ok", {"modes": ["scanning", "scouting"], "new": 47, "classified": 49, "pending": 3,
+                                 "source_errors": {"Bing News: OF": "ConnectionError"}, "source_log": []})
+    monkeypatch.setattr(schedule, "supported", lambda: True)
+    monkeypatch.setattr(schedule, "status", lambda job="collect": {"time": "09:00", "weekdays_only": False,
+                                                                   "weekday": None, "day": None, "loaded": True})
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["Daily collection"] == "✅ Done today"
+    assert metrics["New findings (last collection)"] == "47"
+    assert metrics["Next Quellenscanning report"].startswith(("today", "tomorrow"))
+    captions = " ".join(c.value for c in at.caption)
+    assert "Next: " in captions and "49 classified by Gemini" in captions and "⏳ 3 waiting for Gemini" in captions
+    assert "⚠️ 1 source(s) or searches not reachable" in captions
+    assert any(e.label == "ℹ️ How TrendScan works" for e in at.expander)
+
+
+def test_status_bar_without_any_collection(app_env):
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert {m.label: m.value for m in at.metric}["Daily collection"] == "⏳ None yet"

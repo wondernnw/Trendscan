@@ -41,21 +41,21 @@
 
 ### 3. Trend-Scouting-Bericht (5 Min.) → **📄 Report**
 1. **Executive Summary** und **Auf einen Blick** (Anzahl je Themenfeld).
-2. **Wichtigste Technologieentwicklungen**: Fakten, Einschätzung und Reifegrad stehen getrennt.
-3. **Mögliche Trendsignale (zu prüfen)** ← *der Kern*
-   - „Kein Bezug zu bestehenden Radartrends“ = ein Thema, das noch nicht auf dem Radar steht.
-   - „Teilaspekt von …“ = ein neuer Aspekt eines bestehenden Trends.
-4. **Empfehlungen**: *Vertiefen / Fürs Trendradar prüfen / Beobachten*.
+2. **Trends und Entwicklungen** ← *der Kern*: jedes Thema genau einmal, als Karte mit Was ist passiert, Warum wichtig, Bezug zum Radar, Reifegrad, Relevanz und – wo es sich lohnt – einer konkreten Frage zum **Vertiefen**.
+3. Zwei Gruppen:
+   - **Mögliche Trendsignale – zur Diskussion im Team**: nur wirklich neue Themen 🌱, ohne Bezug zu bestehenden Radartrends. Ob daraus ein Radartrend wird, entscheidet das Team.
+   - **Entwicklungen in bestehenden Radartrends**: was sich in Trends tut, die wir schon haben, einschließlich 🌿 Teiltrends und 🌳 Obertrends (verbinden mehrere Radartrends).
+4. **Buzzwords**: neue Begriffe, Marketing-Begriffe sind markiert.
 5. Auf eine Quellenangabe **[n]** klicken; sie öffnet die Originalquelle.
 6. Erwähnen, nicht öffnen: Der **Technische Anhang** am Ende zeigt Methode, Suchprotokoll und Selbstprüfung.
 
 **Selbstprüfung in einem Satz:** Vor dem Bericht sucht Gemini nach wichtigen Entwicklungen der Woche, die noch fehlen, und TrendScan sucht gezielt danach.
 
 ### 4. Quellenscanning-Bericht (3 Min.) → *Function* umschalten
-1. **Auf einen Blick**: neue Veröffentlichungen, neue Ausgaben, nicht erreichbare Quellen.
-2. **Neue Veröffentlichungen**: das Wichtigste zuerst; alles Weitere nach Quelle zugeklappt.
-3. „Keine neue Ausgabe (seltener Takt, erwartbar)“: Eine ruhige Quelle ist keine Lücke, denn viele erscheinen nur jährlich.
-4. **Scanabdeckung → Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …). Sie stehen mit Link zur manuellen Prüfung im Bericht.
+1. **Auf einen Blick**: wie viele neue relevante Veröffentlichungen, neue Ausgaben, mögliche Trendsignale, wie viele mit Vertiefungsempfehlung.
+2. **Lesenswert – Vertiefung empfohlen**: die wenigen Veröffentlichungen, die sich zum genauen Lesen lohnen, jeweils mit einem **konkreten Hinweis, was man vertiefen sollte**.
+3. **Weitere relevante Veröffentlichungen**: alle übrigen, jede genau einmal und zugeklappt; die Titelzeile ist sichtbar, ein Klick öffnet die Karte. Pro Karte: Worum es geht, Warum interessant, Bezug zum Radar mit Symbol: 🌱 neues Signal (mögliches Trendsignal, zur Diskussion im Team), 🌿 Teiltrend eines Radartrends, 🌳 Obertrend, verbindet mehrere Radartrends.
+4. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …). Sie stehen mit Link zur manuellen Prüfung im Bericht.
 
 ### 5. Funde und Verlauf (2 Min.)
 - **🔎 Findings**: Filter nach Zeitraum, Themenfeld und Relevanz (Finanzmärkte / Zentralbanken); die Reiter zeigen Trendsignale und alle Funde. Download als **.csv** für Excel.

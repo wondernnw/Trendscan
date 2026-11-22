@@ -2,7 +2,7 @@
 
     python -m trendscan scan [--scheduled]       collect for both functions now (the daily run; no email)
     python -m trendscan scanning [--from D --to D] [--no-email] [--scheduled]
-                                                 Quellenscanning: collect, write Source_Scanning_<Stichtag>.md, email it
+                                                 Quellenscanning: collect, write Quellenscanning_<Stichtag>.md, email it
                                                  (default period: the previous calendar month)
     python -m trendscan scouting [--from D --to D] [--no-email] [--scheduled]
                                                  Trend Scouting: collect, self-check, write Trend_Scouting_<Stichtag>.md,

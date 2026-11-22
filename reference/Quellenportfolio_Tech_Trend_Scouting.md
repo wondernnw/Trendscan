@@ -15,6 +15,53 @@ Die Auswahl ist bewusst kompakt: Überschneidende Reports, zusätzliche Nachrich
 
 **Funktion:** Trend Scouting = wöchentlicher Bericht aus Nachrichtenströmen und freier Websuche; Quellenscanning = monatlicher Bericht über neue Berichte, Radare, Ausgaben und Publikationen; Beide = die Nachrichten der Quelle gehen ins Trend Scouting, ihre Berichte ins Quellenscanning. Alle Quellen werden täglich geprüft.
 
+## Übersicht nach Funktion
+
+Alle Quellen werden täglich automatisch geprüft. Die Funktion legt fest, in welchen Bericht ihre Funde einfließen. Regel: Quellen, die täglich oder laufend aktualisiert werden, gehören ins wöchentliche Trend Scouting; seltener erscheinende Quellen ins monatliche Quellenscanning.
+
+### Trend Scouting – wöchentlicher Bericht (täglich aktualisierte Nachrichtenquellen)
+
+- 1 MIT Technology Review
+- 2 IEEE Spectrum
+- 3 heise online – einschließlich Security und Developer
+- 4 Hacker News – Y Combinator
+- 7 Hugging Face – Daily Papers
+
+Dazu kommt die freie Websuche (Bing News) in den fünf Themenfeldern.
+
+### Beide – Nachrichten im Trend Scouting, Berichte im Quellenscanning
+
+- 13 Finextra
+- 17 Google Threat Intelligence / Mandiant – einschließlich M-Trends
+- 22 InfoQ – News, Articles & Trends Reports
+- 27 NIST – News und Publikationen
+
+### Quellenscanning – monatlicher Bericht (Berichte, Radare, Journals, Institutionen)
+
+- 5 Stanford HAI – AI Index
+- 6 Epoch AI – Publications
+- 8 Journal of Machine Learning Research – JMLR
+- 9 NeurIPS – Proceedings
+- 10 BIS Innovation Hub – Publications
+- 11 EZB – Digitaler Euro und zugehörige Innovationsberichte
+- 12 IMF – Fintech Notes
+- 14 Financial Innovation
+- 15 ENISA – Threat Landscape
+- 16 BSI – Lageberichte und Lagebilder
+- 18 USENIX Security Symposium – Research Papers
+- 19 World Economic Forum – Top 10 Emerging Technologies
+- 20 Nature Electronics
+- 21 Thoughtworks – Technology Radar
+- 23 McKinsey – Technology Trends Outlook
+- 24 MIS Quarterly – MISQ
+- 25 ACM Computing Surveys
+- 26 Munich Re – Tech Trend Radar
+- 28 SPRIND – Projekte
+- 29 GESDA – Science Breakthrough Radar
+- 30 BankingHub – Innovation & Digital
+- 31 EZB – Publikationen
+- 32 BIZ und FSI – Publikationen
+
 ## 1. Sektorübergreifende Entdeckungs- und Nachrichtenquellen
 
 | Nr. | Quelle | Nutzen und Einordnung | Zugang | Veröffentlichung | Priorität | Funktion |

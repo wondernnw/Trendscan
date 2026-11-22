@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 import plistlib
-from datetime import datetime
+from datetime import datetime, time, timedelta
 import subprocess
 import sys
 from pathlib import Path
@@ -159,3 +159,26 @@ def describe(job: str, st: dict | None) -> str:
     else:
         when = "Mon–Fri" if st["weekdays_only"] else "daily"
     return f"{when} at {st['time']}" + ("" if st["loaded"] else " · ⚠️ not active")
+
+
+def next_run(st: dict | None, now: datetime | None = None) -> datetime | None:
+    """The next scheduled time of a job (local time), from its status(); None if it is off."""
+    if not st:
+        return None
+    now = now or datetime.now().astimezone()
+    hour, minute = parse_time(st["time"])
+    for add in range(0, 63):                     # two months cover every monthly day (1–28)
+        day = (now + timedelta(days=add)).date()
+        when = datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
+        if when <= now:
+            continue
+        if st.get("day"):
+            if day.day != st["day"]:
+                continue
+        elif st.get("weekday") is not None:
+            if day.isoweekday() % 7 != st["weekday"] % 7:     # launchd: 0/7 = Sunday, 1 = Monday …
+                continue
+        elif st.get("weekdays_only") and day.isoweekday() > 5:
+            continue
+        return when
+    return None

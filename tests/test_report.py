@@ -1,4 +1,4 @@
-"""Reports of the two functions (Source_Scanning_*, Trend_Scouting_*), following the team's prompt
+"""Reports of the two functions (Quellenscanning_*, Trend_Scouting_*), following the team's prompt
 templates; orchestration (collect → self-check → report → save → email) and the CLI. Offline.
 
 Run:  .venv/bin/python -m pytest tests/test_report.py -v
@@ -56,29 +56,25 @@ class Writer(FakeAnalyzer):
         self.prompts.append(prompt)
         if self.fail:
             raise self.fail
-        rec = {"priority": 1, "topic": "Agentic Payments", "action": "Vertiefen", "reason": "Siehe [1] [99].",
-               "refs": [1, 99]}
-        rec2 = {"priority": 2, "topic": "Quantum Sensing", "action": "Fürs Trendradar prüfen", "reason": "Neu.",
-                "refs": [2]}
+        def topic(title, relation, trend_ids, deepen="", refs=(1,)):
+            return {"title": title, "facts": "Pilot [1] [99].", "assessment": "Wichtig.", "relation": relation,
+                    "trend_ids": list(trend_ids), "maturity": "Pilot", "evidence": "Pilot [1].",
+                    "relevance_financial_markets": "hoch", "relevance_central_banks": "mittel", "deepen": deepen,
+                    "refs": list(refs)}
         if schema is ScanningSynthesis:
-            return ScanningSynthesis(overview="Wichtigster Fund ist X [1][99].", recommendations=[rec, rec2],
-                                     highlights=[{"ref": 2, "why": "Neue Radar-Ausgabe."}, {"ref": 99, "why": "x"},
-                                                 {"ref": 2, "why": "doppelt"}],
-                                     signals=[{"name": "Quantum Sensing", "explanation": "Neu [2].",
-                                               "relation": "subtrend", "trend_ids": ["QC", "ZZ"], "refs": [2]}],
-                                     open_questions=["Wer nutzt das?", "Ab wann?", "Wie teuer?", "Zu viel?"])
+            return ScanningSynthesis(overview="Wichtigster Fund ist X [1][99].",
+                                     assessments=[{"ref": 2, "why": "Neue Radar-Ausgabe.",
+                                                   "deepen": "Welche Trends sind neu im Radar?"},
+                                                  {"ref": 99, "why": "x", "deepen": "y"},
+                                                  {"ref": 2, "why": "doppelt", "deepen": ""},
+                                                  {"ref": 1, "why": "Herstellerangabe zum Teilaspekt.", "deepen": " "}])
         if schema is ScoutingSynthesis:
             return ScoutingSynthesis(
-                executive_summary="Kurz: Agentic Payments [1].", recommendations=[rec],
-                developments=[{"title": "Agenten zahlen", "facts": "Pilot [1].", "assessment": "Wichtig.",
-                               "maturity": "Pilot", "refs": [1]}],
-                candidates=[{"name": "Agentic Payments", "explanation": "KI-Agenten zahlen.", "what_is_new": "Neu [1].",
-                             "relation": "new_trend", "trend_ids": [], "reasoning": "Kein Radartrend deckt das ab.",
-                             "maturity": "Pilot", "evidence": "Pilot [1].", "hypothesis": "Könnte wachsen.",
-                             "relevance_financial_markets": "hoch", "relevance_central_banks": "mittel",
-                             "recommendation": "Fürs Trendradar prüfen", "refs": [1]}],
-                buzzwords=[{"term": "AgentPay", "explanation": "Marketingbegriff.", "hype": True, "refs": [1]}],
-                open_questions=["Regulierung?"])
+                executive_summary="Kurz: Agentic Payments [1].",
+                topics=[topic("Agentic Payments", "new_trend", [], deepen="Wer haftet, wenn der Agent zahlt?"),
+                        topic("QC", "existing", ["QC", "XX"]),
+                        topic("Quantum Sensing", "subtrend", ["QC", "ZZ"], refs=(1, 99))],
+                buzzwords=[{"term": "AgentPay", "explanation": "Marketingbegriff.", "hype": True, "refs": [1]}])
         if schema is CoverageCheck:
             return CoverageCheck(missed=[MissedTopic(area="DLT", topic="t", query=q) for q in self.missed])
         return super().generate(prompt, schema)
@@ -127,29 +123,43 @@ def test_scanning_report_follows_the_template(data):
     settings, store = data
     rep = scanning(settings, store)
     md = rep.markdown
-    assert rep.filename == "Source_Scanning_2026-11-30"
+    assert rep.filename == "Quellenscanning_2026-11-30"
     heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Kurzüberblick", "## 2. Neue Veröffentlichungen", "## 3. Mögliche Trendsignale (zu prüfen)",
-                     "## 4. Empfehlungen", "## 5. Scanabdeckung", "## 6. Offene Fragen"]
+    assert heads == ["## 1. Kurzüberblick", "## 2. Neue relevante Veröffentlichungen", "## 3. Scanabdeckung"]
     assert "DRAFT" not in md and "APPROVED" not in md and "Neuer Trend" not in md
     assert "Web candidate" not in md and "Outside the period" not in md and "Noise" not in md   # other function / period / irrelevant
     # citations link to the source; invalid ones are dropped
     assert "Wichtigster Fund ist X [\\[1\\]](https://example.org/2)." in md and "[99]" not in md
-    top = md.split("### Wichtigste Veröffentlichungen")[1].split("### Alle relevanten")[0]
-    assert top.count("#### [") == 1                                  # [99] and the duplicate are dropped
-    assert "#### [2] [Radar \\[2026\\] \\*new\\*](https://example.org/1)" in top
-    assert "- **Quelle:** Example, 05.11.2026" in top and "- **Warum wichtig:** Neue Radar-Ausgabe." in top
-    assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in top
-    assert "- **Bezug zum Radar:** Kein Bezug zu bestehenden Radartrends" in top
-    assert "- **Relevanz:** Finanzmärkte gering · Zentralbanken hoch" in top
-    assert "**Auf einen Blick:** 2 relevante neue Veröffentlichungen in 1 von 15 Quellen · 1 neue " in md
-    assert "<summary>10 · heise online — 2</summary>" in md and "  Radar: Teilaspekt von QC Quantencomputing" in md
-    assert "⚠️ Herstellerangabe" in md
-    assert "Keine neuen relevanten Inhalte im Zeitraum: 1 BIS Innovation Hub, 2 BankingHub" in md
-    assert "### Quantum Sensing" in md and "- **Bezug zum Radar:** Teilaspekt von QC Quantencomputing" in md  # ZZ dropped
-    assert "**Vertiefen** = eine eigene kurze Analyse erstellen" in md
-    assert "### Vertiefen" in md and "### Fürs Trendradar prüfen" in md and "### Beobachten" not in md
-    assert md.count("- ") and "- Wie teuer?" in md and "- Zu viel?" not in md            # at most 3 questions
+    assert "Beobachten" not in md and "Zur Kenntnis" not in md and "**Vertiefen** =" not in md
+    # every publication once; [99] and the duplicate are dropped
+    worth = md.split("### Lesenswert – Vertiefung empfohlen (1)")[1].split("### Weitere relevante Veröffentlichungen (1)")[0]
+    assert "#### [2] [Radar \\[2026\\] \\*new\\*](https://example.org/1)" in worth
+    assert "- **Quelle:** Example, 05.11.2026" in worth and "- **Warum interessant:** Neue Radar-Ausgabe." in worth
+    assert "- **Vertiefen:** Welche Trends sind neu im Radar?" in worth and "- **Worum es geht:** " in worth
+    assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in worth
+    assert "- **Bezug zum Radar:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in worth
+    assert "- **Relevanz:** Finanzmärkte gering · Zentralbanken hoch" in worth
+    rest = md.split("### Weitere relevante Veröffentlichungen (1)")[1].split("## 3.")[0]
+    assert "<summary>🌿 [1] Finding 2 — Example, 06.11.2026</summary>" in rest      # folded, title visible
+    assert "_Zum Aufklappen auf eine Veröffentlichung klicken._" in rest
+    legend = ("_Bezug zum Radar: 🌱 neues Signal, kein Bezug zu bestehenden Radartrends (mögliches Trendsignal) · "
+              "🌿 Teiltrend eines Radartrends · 🌳 Obertrend, verbindet mehrere Radartrends._")
+    section = md.split("## 2. Neue relevante Veröffentlichungen")[1]
+    assert md.count(legend) == 1 and section.index(legend) < section.index("### Lesenswert")   # once, at the top
+    assert "#### [1]" not in rest and "- **Quelle:** Example, 06.11.2026" in rest
+    assert "Herstellerangabe zum Teilaspekt." in rest and "⚠️ Herstellerangabe" in rest
+    assert "🌿 Teiltrend von QC Quantencomputing" in rest
+    assert "- **Vertiefen:**" not in rest                      # blank hint: no line
+    assert md.count("#### [2]") == 1 and md.count("[1] Finding 2") == 1
+    assert "**Auf einen Blick:** 2 neue relevante Veröffentlichungen aus 1 von 15 Quellen · 1 neue Ausgaben/Versionen" \
+           " · 1 mögliches Trendsignal · 1 mit Vertiefungsempfehlung · ⚠️ " in md      # the sub-trend is none
+    # no longer in the report: lists of quiet sources, signals, recommendations, open questions
+    for gone in ("Keine neuen relevanten Inhalte", "Mögliche Trendsignale (zu prüfen)", "## 4. Empfehlungen",
+                 "Offene Fragen", "Vertiefungsquellen", "Alle relevanten Veröffentlichungen"):
+        assert gone not in md
+    cover = md.split("## 3. Scanabdeckung")[1].split("Technischer Anhang")[0]
+    assert "- **Erreichbar:** " in cover and "nicht geprüft oder nicht erreichbar: " in cover and "4 Stanford HAI" in cover
+    assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): " in cover
     # admin content only in the folded appendix
     main = main_part(md)
     assert "| Nr. | Quelle |" not in main and "Methodische Grenzen" not in main and "gemini-" not in main
@@ -161,17 +171,18 @@ def test_scanning_report_follows_the_template(data):
     assert rep.counts["relevant"] == 2 and rep.counts["waiting"] == 1 and rep.counts["updates"] == 1
 
 
-def test_without_gemini_the_highlights_fall_back_to_a_rule(data):
+def test_without_gemini_every_publication_is_listed_most_important_first(data):
     settings, store = data
     md = scanning(settings, store, Writer(fail=GeminiUnavailable("down"))).markdown
-    top = md.split("### Wichtigste Veröffentlichungen")[1].split("### Alle relevanten")[0]
-    assert "Radar \\[2026\\]" in top and "Finding 2" not in top            # update / 🔥🔥🔥 / hoch only
+    part = md.split("## 2. Neue relevante Veröffentlichungen")[1].split("## 3.")[0]
+    assert part.index("Radar \\[2026\\]") < part.index("Finding 2")          # the new edition first
+    assert "### Lesenswert" not in part and "- **Vertiefen:**" not in part
 
 
 def test_no_relevant_content_is_stated_explicitly(data):
     settings, store = data
     rep = build_report(settings, store, "scanning", date(2026, 9, 1), date(2026, 9, 30), analyzer=Writer(), now=NOW)
-    assert "**Im Zeitraum wurden in den geprüften Quellen keine neuen relevanten Inhalte gefunden.**" in rep.markdown
+    assert "**Im Zeitraum wurden in den geprüften Quellen keine neuen relevanten Veröffentlichungen gefunden.**" in rep.markdown
 
 
 def test_report_without_gemini_still_lists_every_finding(data):
@@ -188,17 +199,31 @@ def test_scouting_report_follows_the_template(data):
     md = rep.markdown
     assert rep.filename == "Trend_Scouting_2026-11-30"
     heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Executive Summary", "## 2. Wichtigste Technologieentwicklungen",
-                     "## 3. Mögliche Trendsignale (zu prüfen)", "## 4. Neue Buzzwords und Technologien",
-                     "## 5. Empfehlungen", "## 6. Offene Fragen", "## 7. Quellenverzeichnis"]
+    assert heads == ["## 1. Executive Summary", "## 2. Trends und Entwicklungen", "## 3. Neue Buzzwords und Begriffe",
+                     "## 4. Quellenverzeichnis"]
     assert "Finding 2" not in md and "Web candidate" in md and "Neuer Trend" not in md
     assert "Kurz: Agentic Payments [\\[1\\]](https://good.example/w)." in md
-    assert "### Agenten zahlen" in md and "- **Fakten:** Pilot [\\[1\\]](https://good.example/w)." in md
-    assert "- **Bezug zum Radar:** Kein Bezug zu bestehenden Radartrends – Kein Radartrend deckt das ab." in md
-    assert "- **Relevanz:** Finanzmärkte hoch · Zentralbanken mittel" in md and "- **Hypothese:** Könnte wachsen." in md
-    assert "- **Empfehlung:** Fürs Trendradar prüfen" in md
+    assert "**Auf einen Blick:** 1 relevante Funde · 1 mögliches Trendsignal · 1 zum Vertiefen · " in md
+    # each topic once, as a card; only really new topics are trend signals, sub-trends are developments
+    part = md.split("## 2. Trends und Entwicklungen")[1].split("## 3.")[0]
+    signals = part.split("### Mögliche Trendsignale – zur Diskussion im Team (1)")[1].split("### Entwicklungen")[0]
+    known = part.split("### Entwicklungen in bestehenden Radartrends (2)")[1]
+    assert "_🌱 Neue Themen ohne Bezug zu bestehenden Radartrends." in signals
+    assert "#### 🌱 Agentic Payments" in signals and "Quantum Sensing" not in signals
+    assert "#### 🌿 Quantum Sensing" in known and "🌿 Teiltrend eines Radartrends · 🌳 Obertrend" in known
+    assert "- **Was ist passiert:** Pilot [\\[1\\]](https://good.example/w)." in signals      # [99] dropped
+    assert "- **Warum wichtig:** Wichtig." in signals
+    assert "- **Bezug zum Radar:** Neues Signal (kein Bezug zu bestehenden Radartrends)" in signals
+    assert "- **Bezug zum Radar:** Teiltrend von QC Quantencomputing" in known              # ZZ dropped
+    assert "- **Reifegrad:** Pilot – Pilot [\\[1\\]](https://good.example/w)." in signals
+    assert "- **Relevanz:** Finanzmärkte hoch · Zentralbanken mittel" in signals
+    assert "- **Vertiefen:** Wer haftet, wenn der Agent zahlt?" in signals and signals.count("- **Vertiefen:**") == 1
+    assert "#### QC Quantencomputing" in known and "- **Bezug zum Radar:** Entwicklung in QC Quantencomputing" in known
+    assert part.count("#### ") == 3
+    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 5.", "Empfehlung",
+                 "Offene Fragen", "**Hypothese:**"):
+        assert gone not in md
     assert "| AgentPay | Marketingbegriff. | ⚠️ ja | [\\[1\\]](https://good.example/w) |" in md
-    assert "- Regulierung?" in md
     assert "<summary>1 nummerierte Quellen anzeigen</summary>" in md
     assert "1. [Web candidate](https://good.example/w) – Example, 07.11.2026" in md
     main = main_part(md)
@@ -230,10 +255,35 @@ def test_saving_replaces_and_email_attaches_report_and_list(data):
     assert open(csv_path, "rb").read().startswith(b"\xef\xbb\xbf")
     location = email_report(settings, rep, when=NOW)
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
-    assert msg["Subject"].startswith("TrendScan: Source Scanning 30.11.2026 – 2 relevante Funde")
+    assert msg["Subject"].startswith("TrendScan: Quellenscanning 30.11.2026 – 2 neue relevante Veröffentlichungen, 1 zum Vertiefen")
     names = [a.get_filename() for a in msg.iter_attachments()]
-    assert names == ["Source_Scanning_2026-11-30.md", "Fundliste_Source_Scanning_2026-11-30.csv"]
+    assert names == ["Quellenscanning_2026-11-30.html", "Fundliste_Quellenscanning_2026-11-30.csv"]
     assert "Wichtigster Fund ist X" in msg.get_body(("plain",)).get_content()
+    page = next(msg.iter_attachments()).get_content()
+    assert page.startswith("<!doctype html>") and "<h1>Quellenscanning – Stichtag 30.11.2026</h1>" in page
+    assert '<p class="glance"><strong>Auf einen Blick:</strong>' in page and "<details" in page
+    body = msg.get_body(("html",)).get_content()
+    assert "Kurzüberblick" in body and "Quellenscanning_2026-11-30.html" in body
+    assert "TrendScan öffnen" not in body                     # localhost: colleagues could not open it
+    assert ">zum Vertiefen</div>" in body and ">mögliche Trendsignale</div>" not in body
+
+
+def test_app_button_only_for_an_address_colleagues_can_reach():
+    from trendscan.html_report import shared_app_url
+    assert shared_app_url("http://localhost:8501") is None and shared_app_url("http://127.0.0.1:8501/") is None
+    assert shared_app_url("https://trendscan.intranet.example/") == "https://trendscan.intranet.example/"
+
+
+def test_html_report_escapes_feed_text_and_keeps_only_web_links():
+    from trendscan.html_report import report_html
+    md = ("# Technology Trend Scouting – Stichtag 24.11.2026\n\n_Zeitraum 18.11.2026 – 24.11.2026_\n\n"
+          "## 1. Executive Summary\n\nNeu: <script>alert(1)</script> siehe [\\[3\\]](https://example.org/a)"
+          " und [x](javascript:alert(1)).\n\n<details>\n<summary>2 Quellen anzeigen</summary>\n\n- **A**\n\n</details>\n")
+    page = report_html(md, "scouting")
+    assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
+    assert 'class="cite" href="https://example.org/a"' in page and "javascript:" not in page
+    assert "<summary>2 Quellen anzeigen</summary>" in page and "<strong>A</strong>" in page
+    assert "#0f7b6c" in page                                  # Trend Scouting colour
 
 
 def test_scouting_run_collects_checks_itself_and_reports(env, monkeypatch):
@@ -257,7 +307,7 @@ def test_cli_report_command_writes_files(data, monkeypatch, capsys):
     monkeypatch.setattr("trendscan.report.GeminiAnalyzer", lambda *a, **k: Writer())
     assert cli.main(["report", "--mode", "scanning", "--from", "2026-11-01", "--to", "2026-11-30"]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert "2 relevant of 4 findings" in out and "Source_Scanning_2026-11-30.md" in out
+    assert "2 relevant of 4 findings" in out and "Quellenscanning_2026-11-30.md" in out
     assert cli.main(["scanning", "--from", "2026-12-01", "--to", "2026-11-01"]) == cli.EXIT_ERROR
 
 
@@ -330,7 +380,7 @@ def test_missed_reports_are_due_at_login(env):
     dec3 = datetime(2026, 12, 3, 8, 0).astimezone()
     due, why = report_due(settings, "scanning", dec3, monthly)
     assert due and "01.12.2026" in why
-    (settings.reports_dir / "Source_Scanning_2026-11-30.md").write_text("x")
+    (settings.reports_dir / "Quellenscanning_2026-11-30.md").write_text("x")
     assert not report_due(settings, "scanning", dec3, monthly)[0]
     assert not report_due(settings, "scanning", dec3, None)[0] or True      # no schedule: handled by status()
 
@@ -372,12 +422,12 @@ from trendscan.report import list_reports, organize_reports, search_reports  # n
 def test_reports_are_saved_in_year_folders_and_old_ones_moved(data, tmp_path):
     settings, store = data
     md_path, csv_path = save_report(scanning(settings, store), settings.reports_dir)
-    assert md_path.endswith("2026/Source_Scanning_2026-11-30.md") and csv_path.endswith(
-        "2026/Fundliste_Source_Scanning_2026-11-30.csv")
+    assert md_path.endswith("2026/Quellenscanning_2026-11-30.md") and csv_path.endswith(
+        "2026/Fundliste_Quellenscanning_2026-11-30.csv")
     old = settings.reports_dir / "Trend_Scouting_2025-12-05.md"
     old.write_text("x")
     (settings.reports_dir / "Fundliste_Trend_Scouting_2025-12-05.csv").write_text("y")
-    assert [p.name for p in list_reports(settings.reports_dir)] == ["Source_Scanning_2026-11-30.md",
+    assert [p.name for p in list_reports(settings.reports_dir)] == ["Quellenscanning_2026-11-30.md",
                                                                     "Trend_Scouting_2025-12-05.md"]
     moved = organize_reports(settings.reports_dir)
     assert {p.relative_to(settings.reports_dir).as_posix() for p in moved} == {
@@ -390,42 +440,42 @@ def test_search_reports_returns_matching_lines(tmp_path):
     folder.mkdir()
     (folder / "Trend_Scouting_2026-11-20.md").write_text(
         "# R\n- **[3]** [Tokenisation pilot](https://x.example/a) · Finextra\nother\nTOKENISATION again [4] [7].\n")
-    (folder / "Source_Scanning_2026-11-30.md").write_text("Tokenisation in scanning\n")
+    (folder / "Quellenscanning_2026-11-30.md").write_text("Tokenisation in scanning\n")
     [hit] = search_reports(tmp_path, "scouting", "tokenisation")
     assert hit.count == 2 and hit.snippets[0] == "Tokenisation pilot · Finextra"
     assert search_reports(tmp_path, "scouting", "t") == []                   # too short
 
 
-def test_radar_topics_are_not_recommended_for_the_radar(data):
+def test_scouting_without_signals_lists_only_developments(data):
     settings, store = data
 
     class W(Writer):
         def generate(self, prompt, schema):
             syn = super().generate(prompt, schema)
             if schema is ScoutingSynthesis:
-                syn.recommendations = [
-                    {"priority": 1, "topic": "Quantencomputing und Regulierung", "action": "Fürs Trendradar prüfen",
-                     "reason": "x", "refs": []},
-                    {"priority": 2, "topic": "Law as Code", "action": "Fürs Trendradar prüfen", "reason": "y", "refs": []}]
+                syn.topics = [t for t in syn.topics if t.relation == "existing"]
             return syn
-    md = build_report(settings, store, "scouting", date(2026, 11, 1), date(2026, 11, 30), analyzer=W(), now=NOW).markdown
-    recs = md.split("## 5. Empfehlungen")[1].split("## 6.")[0]
-    assert recs.index("Quantencomputing und Regulierung") < recs.index("### Fürs Trendradar prüfen")   # moved to Vertiefen
-    assert recs.index("Law as Code") > recs.index("### Fürs Trendradar prüfen")
+    rep = build_report(settings, store, "scouting", date(2026, 11, 1), date(2026, 11, 30), analyzer=W(), now=NOW)
+    part = rep.markdown.split("## 2. Trends und Entwicklungen")[1].split("## 3.")[0]
+    assert "### Mögliche Trendsignale – zur Diskussion im Team (0)" in part
+    assert "_Im Zeitraum kein völlig neues Trendsignal, das als neuer Trendkandidat gelten könnte._" in part
+    assert "### Entwicklungen in bestehenden Radartrends (1)" in part
+    assert "🌱 neues Signal" not in part                                    # no legend without signals
+    assert rep.counts["signals"] == 0 and rep.counts["deepen"] == 0
 
 
 def test_delete_report_removes_report_and_finding_list_only(tmp_path):
     from trendscan.report import delete_report
     folder = tmp_path / "reports" / "2026"
     folder.mkdir(parents=True)
-    md = folder / "Source_Scanning_2026-11-30.md"
-    csv = folder / "Fundliste_Source_Scanning_2026-11-30.csv"
+    md = folder / "Quellenscanning_2026-11-30.md"
+    csv = folder / "Fundliste_Quellenscanning_2026-11-30.csv"
     other = folder / "Trend_Scouting_2026-11-27.md"
     for f in (md, csv, other):
         f.write_text("x", encoding="utf-8")
     assert delete_report(md, tmp_path / "reports") == [md.resolve(), csv.resolve()]
     assert not md.exists() and not csv.exists() and other.exists()
-    outside = tmp_path / "Source_Scanning_2026-11-30.md"
+    outside = tmp_path / "Quellenscanning_2026-11-30.md"
     outside.write_text("x", encoding="utf-8")
     with pytest.raises(ValueError):
         delete_report(outside, tmp_path / "reports")        # never outside the reports folder
@@ -453,3 +503,23 @@ def test_old_findings_are_pruned_but_watched_links_and_recent_findings_stay(env)
     assert [r["item_id"] for r in store.radar_inbox()] == [new.item_id]
     assert store.watch_seen("neurips") == {"https://papers.nips.cc/paper_files/paper/2023"}   # baseline kept
     assert [r["run_id"] for r in store.recent_runs(10)] == [new_run]
+
+
+def test_old_source_scanning_reports_are_still_found(env, tmp_path):
+    from trendscan.report import list_reports, search_reports, delete_report
+    folder = tmp_path / "2026"
+    folder.mkdir()
+    (folder / "Source_Scanning_2026-10-31.md").write_text("# Source Scanning\nTokenisierung", encoding="utf-8")
+    (folder / "Quellenscanning_2026-11-30.md").write_text("# Quellenscanning\nTokenisierung", encoding="utf-8")
+    assert [p.name for p in list_reports(tmp_path)] == ["Quellenscanning_2026-11-30.md", "Source_Scanning_2026-10-31.md"]
+    assert len(search_reports(tmp_path, "scanning", "tokenisierung")) == 2
+    assert search_reports(tmp_path, "scouting", "tokenisierung") == []
+    delete_report(folder / "Source_Scanning_2026-10-31.md", tmp_path)
+    assert [p.name for p in list_reports(tmp_path)] == ["Quellenscanning_2026-11-30.md"]
+
+
+def test_trend_ids_are_recognised_in_any_usual_form():
+    from trendscan.report import resolve_trend_ids
+    trends = [{"id": "AIA", "name": "KI-Agenten"}, {"id": "PQC", "name": "Post Quantum Kryptographie"}]
+    assert resolve_trend_ids(["aia", "Post Quantum Kryptographie", "AIA KI-Agenten", "ZZ", "Quantum"], trends) \
+        == ["AIA", "PQC"]

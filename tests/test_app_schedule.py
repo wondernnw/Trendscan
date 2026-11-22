@@ -93,3 +93,23 @@ def test_plists_run_the_right_command_with_the_project_python():
         assert args[3:] == schedule.JOBS[job]["args"] and data["Label"] == schedule.JOBS[job]["label"]
     assert plistlib.loads(schedule.build_plist(12, 0, job="scouting", weekday=5))["StartCalendarInterval"] == \
         {"Weekday": 5, "Hour": 12, "Minute": 0}
+
+
+
+
+def test_next_run_daily_weekly_monthly():
+    from datetime import datetime, timezone
+    now = datetime(2026, 11, 22, 10, 0, tzinfo=timezone.utc)          # Sunday 10:00
+    daily = {"time": "09:00", "weekdays_only": False, "weekday": None, "day": None}
+    assert schedule.next_run(daily, now) == datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)
+    assert schedule.next_run({**daily, "time": "11:30"}, now) == datetime(2026, 11, 22, 11, 30, tzinfo=timezone.utc)
+    friday = {"time": "12:00", "weekdays_only": False, "weekday": 5, "day": None}
+    assert schedule.next_run(friday, now) == datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
+    sunday = {**friday, "weekday": 0}
+    assert schedule.next_run(sunday, now) == datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
+    monthly = {"time": "12:00", "weekdays_only": False, "weekday": None, "day": 1}
+    assert schedule.next_run(monthly, now) == datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    weekdays = {**daily, "weekdays_only": True}
+    saturday = datetime(2026, 11, 21, 10, 0, tzinfo=timezone.utc)
+    assert schedule.next_run(weekdays, saturday) == datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)
+    assert schedule.next_run(None, now) is None
