@@ -86,6 +86,16 @@ def test_trend_news_are_written_once_per_topic_with_sources_from_the_findings(we
     assert "[Reuters, 22.11.2026](https://news.example/2)" in md and "Stand: 27.11.2026_" in md
 
 
+def test_at_most_five_sources_different_publishers_first():
+    rows = [row(1, "InfoQ"), row(2, "InfoQ"), row(3, "InfoQ"), row(4, "Heise"), row(5, "Heise"),
+            row(6, "Reuters"), row(7, "The Verge"), row(8, "Wired")]
+    line = publish._sources_line(rows)
+    shown = [p.split(",")[0].strip("[") for p in line.split(" · ")[:5]]
+    assert shown == ["InfoQ", "Heise", "Reuters", "The Verge", "Wired"]
+    assert line.endswith("+ 3 weitere (siehe Quellenverzeichnis)")
+    assert "weitere" not in publish._sources_line(rows[:5])
+
+
 def test_without_a_qualifying_topic_or_without_gemini_the_section_says_so(week):
     sel, syn = week
     alone = {"topics": syn["topics"][:2]}

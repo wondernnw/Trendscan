@@ -544,3 +544,47 @@ def test_a_report_never_starts_before_the_first_collection(data):
     assert rep.start == date(2026, 11, 6) and rep.filename == "Quellenscanning_2026-11-30"   # email shows the real period
     early = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 5), analyzer=Writer(), now=NOW)
     assert "sammelt seit" not in early.markdown             # a period entirely before: left as it is
+
+
+class Overloaded(Writer):
+    """Gemini overloaded (HTTP 503) for the first `bad` report syntheses, then fine."""
+
+    def __init__(self, bad, error="Gemini service error (HTTP 503), usually a temporary overload."):
+        super().__init__()
+        self.bad, self.error, self.syntheses = bad, error, 0
+
+    def generate(self, prompt, schema):
+        if schema in (ScanningSynthesis, ScoutingSynthesis):
+            self.syntheses += 1
+            if self.syntheses <= self.bad:
+                raise GeminiUnavailable(self.error, transient=True)
+        return super().generate(prompt, schema)
+
+
+def scheduled_report(data, writer, trigger="scheduled"):
+    settings, store = data
+    waits = []
+    rep, paths, sent = run_function(settings, store, "scanning", trigger, analyzer=writer, sleep=waits.append,
+                                    collect="never", now=NOW, start=date(2026, 11, 1), end=date(2026, 11, 30))
+    return rep, waits, sent
+
+
+def test_a_scheduled_report_waits_for_an_overloaded_gemini_before_it_is_sent(data):
+    rep, waits, sent = scheduled_report(data, Overloaded(bad=1))
+    assert waits == [30 * 60]                                  # one retry after 30 minutes was enough
+    assert rep.retries == 1 and not rep.gemini_temporary and rep.synthesis_problem == ""
+    assert "Nicht verfügbar" not in rep.markdown.split("## 2.")[0] and sent
+
+
+def test_after_two_retries_the_report_is_sent_anyway(data):
+    rep, waits, sent = scheduled_report(data, Overloaded(bad=5))
+    assert waits == [30 * 60, 60 * 60] and rep.retries == 2          # 30, then 60 minutes, then send
+    assert rep.gemini_temporary and "overload" in rep.synthesis_problem and sent
+
+
+def test_a_manual_report_or_an_exhausted_quota_never_waits(data):
+    _, waits, _ = scheduled_report(data, Overloaded(bad=1), trigger="manual")
+    assert waits == []                                         # the app must not hang for 90 minutes
+    quota = Overloaded(bad=5, error="Free-tier quota or rate limit reached (HTTP 429). Try again later.")
+    rep, waits, _ = scheduled_report(data, quota)
+    assert waits == [] and not rep.gemini_temporary            # waiting does not help against a quota

@@ -31,7 +31,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .analysis import AnalysisFailed, GeminiAnalyzer, GeminiUnavailable
+from .analysis import AnalysisFailed, GeminiAnalyzer, GeminiUnavailable, temporary
 from .config import CADENCE_NAMES, CADENCES, Settings, cadence_of, list_no, load_source_list, load_sources, load_trends
 from .radar import (AREAS, LANGUAGE_RULE, keep_terms, MATURITY, MODE_NAMES, NOVELTY, RELATIONS, SIGNALS, SOURCE_TYPES, Level,
                     belongs_to, mode_of, relation_text, trend_label, trend_lines)
@@ -457,6 +457,8 @@ class Report:
     counts: dict
     synthesis_problem: str = ""   # why the Gemini synthesis is missing, if it is
     collected: str = ""           # what happened before the report: "collected (…)" or "not needed (…)"
+    gemini_temporary: bool = False  # something is missing because Gemini was briefly overloaded: worth a retry
+    retries: int = 0              # how often a scheduled report was written again after such a gap
 
     @property
     def filename(self) -> str:
@@ -750,11 +752,16 @@ def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Se
 
     md += publication or []                     # "## 3. Lesetipp des Monats" (trendscan.publish)
     ok = sum(r["status"].startswith("✅") for r in rows_cov)
-    md += [f"## {4 if publication else 3}. Scanabdeckung", "",
-           f"- **Erreichbar:** {ok} von {len(rows_cov)} Quellen automatisch geprüft"  # rest: manual / unreachable
-           + (f"; ⚠️ nicht geprüft oder nicht erreichbar: {_md(', '.join(unreachable))}." if unreachable
-              else ", alle erreichbar."
-              if not manual else f", alle erreichbar; die übrigen {len(manual)} bitte manuell prüfen (siehe unten).")]
+    partly = sum(r["status"].startswith("⚠️") for r in rows_cov)
+    auto = len(rows_cov) - len(manual)
+    parts = [f"{ok} von {auto} automatisch geprüften Quellen bei jeder Prüfung erreichbar"]
+    if partly:
+        parts.append(f"{partly} teilweise (einzelne Abrufe gescheitert, Details in der Tabelle im Anhang)")
+    if unreachable:
+        parts.append(f"⚠️ nicht geprüft oder nicht erreichbar: {_md(', '.join(unreachable))}")
+    if manual:
+        parts.append(f"{len(manual)} weitere bitte manuell prüfen (siehe unten)")
+    md += [f"## {4 if publication else 3}. Scanabdeckung", "", f"- **Erreichbar:** {'; '.join(parts)}."]
     if manual:
         md.append("- **Bitte manuell prüfen** (Website sperrt automatische Zugriffe): "
                   + ", ".join(f"[{_md(r['name'])}]({r['url']})" for r in manual) + ".")
@@ -964,11 +971,13 @@ def build_report(settings: Settings, store: Store, mode: str, start: date, end: 
             if syn and worth else []
         part = publish.render_reviews(reviews, syn, bool(worth))
         texts = sum("review" in x for x in reviews)
+        gaps = [x.get("problem", "") for x in reviews]
         md, summary = render_scanning(sel, syn, problem, settings, trends, runs, now, store, publication=part)
     else:
         pieces, news_problem = publish.write_news(analyzer, syn, sel) if syn else ([], "")
         part = publish.render_news(pieces, news_problem, syn, now)
         texts = len(pieces)
+        gaps = [news_problem]
         md, summary = render_scouting(sel, syn, problem, settings, trends, runs, now, self_check or [],
                                       publication=part)
     counts = {"rows": len(sel.rows), "relevant": len(sel.relevant), "waiting": len(sel.waiting), "scans": len(runs),
@@ -979,7 +988,8 @@ def build_report(settings: Settings, store: Store, mode: str, start: date, end: 
                             for a in (syn or {}).get("assessments", []) + (syn or {}).get("topics", [])),
               "texts": texts}
     return Report(mode, start, end, md, finding_csv(sel.rows, names, sel.refs), summary, counts,
-                  problem if sel.relevant and not syn else "")
+                  problem if sel.relevant and not syn else "",
+                  gemini_temporary=any(temporary(p) for p in [problem if sel.relevant and not syn else ""] + gaps))
 
 
 def report_paths(report: Report, directory: Path) -> tuple[Path, Path]:

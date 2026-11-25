@@ -10,6 +10,8 @@ Tool of the Technology Trend & Innovation Management team for two functions:
 | Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (each once: first "Lesenswert – Vertiefung empfohlen" with a concrete hint what to deepen, then the others; each with why it is interesting and its radar relation incl. possible trend signals) · **Lesetipp des Monats** (review of 1–2 "Lesenswert" publications written from the full text, text proposal for internal publication) · Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary (starting with the result of the week) · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends) · **Trend News der Woche** (1–3 short news pieces on topics backed by at least two different publishers, text proposal for internal publication) · Buzzwords · Quellenverzeichnis |
 | Schedule | 1st of the month, 12:00, for the previous month | Fridays 12:00, for the last 7 days (with a self-check for missed developments) |
 
+> **Gemini overloaded at report time?** A scheduled report whose Gemini parts failed because Gemini was briefly overloaded (HTTP 5xx, network) is written again after 30 and, if needed, another 60 minutes, and only then saved and emailed. A quota limit or a rejected key does not wait. Reports created by hand in the app never wait. Keep the Mac on until about 13:45.
+
 Focus areas: **Data & AI, Digital Transformation, Finanztechnologien, Distributed Ledger Technology (DLT),
 Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification, never a search filter.
 

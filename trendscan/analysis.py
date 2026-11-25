@@ -324,6 +324,15 @@ class GeminiAnalyzer:
         return postprocess(analysis, item, profiles)
 
 
+OVERLOAD = "usually a temporary overload"
+UNREACHABLE = "Cannot reach Gemini"
+
+
+def temporary(problem: str) -> bool:
+    """True for a problem that waiting may solve (overload, network); not for quota, key or model."""
+    return OVERLOAD in (problem or "") or UNREACHABLE in (problem or "")
+
+
 def _classify(exc: Exception) -> Exception:
     """Map an SDK/network error to GeminiUnavailable (stop scan) or AnalysisFailed (skip item).
     Messages are kept short and never include request data or the API key."""
@@ -336,10 +345,10 @@ def _classify(exc: Exception) -> Exception:
     if code == 404:
         return GeminiUnavailable("Model not found (HTTP 404). Check TRENDSCAN_GEMINI_MODEL.")
     if isinstance(code, int) and code >= 500:
-        return GeminiUnavailable(f"Gemini service error (HTTP {code}), usually a temporary overload.",
+        return GeminiUnavailable(f"Gemini service error (HTTP {code}), {OVERLOAD}.",
                                  transient=True)
     if "Connect" in name or "Timeout" in name or isinstance(exc, OSError):
-        return GeminiUnavailable(f"Cannot reach Gemini ({name}).", transient=True)
+        return GeminiUnavailable(f"{UNREACHABLE} ({name}).", transient=True)
     if isinstance(code, int):
         return AnalysisFailed(f"Gemini request failed (HTTP {code}).")
     return AnalysisFailed(f"Gemini request failed ({name}).")

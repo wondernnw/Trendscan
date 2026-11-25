@@ -12,6 +12,7 @@ Two guarantees on top of `scan.run_scan`:
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from contextlib import contextmanager
@@ -25,7 +26,11 @@ from .radar import RadarReport, run_radar_scan
 from .scan import ScanReport, run_scan
 from .storage import Store
 
+log = logging.getLogger("trendscan")
 TRIGGERS = ("manual", "scheduled")
+# A scheduled report whose Gemini parts failed because Gemini was briefly overloaded is written again
+# after these pauses before it is saved and sent (user decision 2026-11-25). Manual reports never wait.
+REPORT_RETRY_MINUTES = (30, 60)
 
 
 class ScanBusy(Exception):
@@ -146,6 +151,15 @@ def run_function(settings: Settings, store: Store, mode: str, trigger: str, star
                            modes=("scouting",), extra_queries=extra, queries_only=True)
     progress("Bericht schreiben …")
     report = build_report(settings, store, mode, start, end, analyzer=synth, now=now, self_check=extra)
+    waits = REPORT_RETRY_MINUTES if trigger == "scheduled" else ()
+    for n, minutes in enumerate(waits, 1):
+        if not report.gemini_temporary:
+            break
+        progress(f"Gemini ist vorübergehend überlastet – neuer Versuch in {minutes} Minuten …")
+        log.warning("Report %s: Gemini overloaded, retry %d in %d min", mode, n, minutes)
+        sleep(minutes * 60)
+        report = build_report(settings, store, mode, start, end, analyzer=synth, now=now, self_check=extra)
+        report.retries = n
     report.collected = collected
     paths = save_report(report, settings.reports_dir)
     location = email_report(settings, report) if send else None

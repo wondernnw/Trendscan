@@ -117,4 +117,4 @@
 ## Nach der Demo
 - Optional: die Demo-Berichte über ⚙️ Admin → *Delete a report* löschen. Die Funde bleiben erhalten.
 - Die regulären Berichte kommen automatisch: **Trend Scouting am Fr, 27.11., Quellenscanning am 1.12.**
-- Mac freitags um 12:00 und am 1. um 12:00 am Netz lassen, damit die Berichte pünktlich kommen.
+- Mac freitags und am 1. von 12:00 bis etwa 13:45 am Netz lassen: Ist Gemini um 12:00 überlastet, versucht TrendScan es nach 30 und nach weiteren 60 Minuten erneut und verschickt den Bericht erst dann.
