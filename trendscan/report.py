@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from .analysis import AnalysisFailed, GeminiAnalyzer, GeminiUnavailable
 from .config import CADENCE_NAMES, CADENCES, Settings, cadence_of, list_no, load_source_list, load_sources, load_trends
-from .radar import (AREAS, LANGUAGE_RULE, keep_terms, MATURITY, MODE_NAMES, RELATIONS, SIGNALS, SOURCE_TYPES, Level,
+from .radar import (AREAS, LANGUAGE_RULE, keep_terms, MATURITY, MODE_NAMES, NOVELTY, RELATIONS, SIGNALS, SOURCE_TYPES, Level,
                     belongs_to, mode_of, relation_text, trend_label, trend_lines)
 from .storage import Store
 
@@ -245,6 +245,7 @@ class Selection:
     relevant: list[dict]                 # classified and relevant, in reference order
     waiting: list[dict]                  # not classified yet
     refs: dict[str, int] = field(default_factory=dict)   # item_id -> [n]
+    since: date | None = None            # set when the period was cut to the first collection
 
 
 def select(store: Store, settings: Settings, mode: str, start: date, end: date) -> Selection:
@@ -383,7 +384,7 @@ def resolve_trend_ids(values: list[str], trends: list[dict]) -> list[str]:
     Anything that is not a radar trend is dropped; each id once, in the given order."""
     by_key = {}
     for t in trends:
-        for key in (t["id"], t["name"], f"{t['id']} {t['name']}"):
+        for key in (t["id"], t["name"], f"{t['id']} {t['name']}", f"{t['name']} {t['id']}"):
             by_key[" ".join(key.lower().split())] = t["id"]
     out = []
     for v in values:
@@ -481,11 +482,6 @@ def _cites(nums, sel: Selection, text: str = "") -> str:
     return " ".join(_ref_link(n, sel) for n in nums if n not in present)
 
 
-def _level_line(f: dict) -> str | None:
-    fm, cb = f["relevance_financial_markets"], f["relevance_central_banks"]
-    return f"Finanzmärkte {fm} · Zentralbanken {cb}" if {fm, cb} & {"hoch", "mittel"} else None
-
-
 def _rows(*pairs) -> list[str]:
     """A block: one labelled line per piece of information (empty values are left out)."""
     return [f"- **{label}:** {value}" for label, value in pairs if value] + [""]
@@ -526,8 +522,9 @@ def _missing(problem: str) -> str:
 
 
 def _header(mode: str, sel: Selection, now: datetime) -> list[str]:
+    since = f" (TrendScan sammelt seit {sel.since:%d.%m.%Y})" if sel.since else ""
     return [f"# {TITLES[mode]} – Stichtag {sel.end:%d.%m.%Y}", "",
-            f"_Zeitraum {sel.start:%d.%m.%Y} – {sel.end:%d.%m.%Y} · erstellt {now:%d.%m.%Y %H:%M} · "
+            f"_Zeitraum {sel.start:%d.%m.%Y} – {sel.end:%d.%m.%Y}{since} · erstellt {now:%d.%m.%Y %H:%M} · "
             "KI-gestützt erstellt: Aussagen vor einer Weiterverwendung an der verlinkten Quelle prüfen._", ""]
 
 
@@ -539,7 +536,7 @@ def _appendix(mode: str, settings: Settings, trends: list, facts: str, parts: li
              f"- Referenzen: {title or 'Quellenliste'} · Trend_Radar.md ({len(trends)} Trends).",
              ("- „Worum es geht“ gibt die Quelle wieder; „Warum interessant“ und „Vertiefen“ sind "
               "Einschätzungen." if mode == "scanning" else
-              "- „Was ist passiert“ gibt die Quellen wieder; „Warum wichtig“, Reifegrad, Relevanz und „Vertiefen“ "
+              "- „Was ist passiert“ gibt die Quellen wieder; „Warum wichtig“, Umsetzungsstand, Branchen-Relevanz und „Vertiefen“ "
               "sind Einschätzungen (Hypothesen sind gekennzeichnet)."),
              f"- Kennzahlen: {facts}", ""] + parts + ["#### Methodische Grenzen", ""]
     lines += [f"- {x}" for x in limits]
@@ -650,17 +647,38 @@ def _radar_line(f: dict, names: dict) -> str:
     return SIGNAL_MARK.get(f["relation"], "") + relation_text(f["relation"], f["trend_ids"], names)
 
 
+# One finding card, the same in the Quellenscanning report and in the app's findings (user decision
+# 2026-11-25): first the evidence, then the classification, Sektoren first.
+def source_line(r: dict) -> str:
+    """'Heise online, 21.11.2026 · über Websuche (Bing News)'."""
+    who = r["publisher"] or r["source_name"]
+    when = _de(r["published"]) if r["published"] else f"Datum nicht angegeben, gefunden am {_de(r['first_seen'])}"
+    via = f" · über {_md(r['found_via'])}" if r.get("found_via") and r["found_via"] != who else ""
+    return f"{_md(who)}, {when}{via}"
+
+
+def evidence_rows(r: dict) -> list[tuple[str, str | None]]:
+    f = r["radar"] or {}
+    what = _md(f.get("what_is_new") or "") or (f"{_md((r['summary'] or '')[:400])} _(Teaser)_" if r["summary"] else None)
+    return [("Quelle", source_line(r)), ("Art", _flags(f) if f else None), ("Worum es geht", what)]
+
+
+def classification_rows(f: dict, names: dict, why: str | None = None,
+                        deepen: str | None = None) -> list[tuple[str, str | None]]:
+    fm, cb = f["relevance_financial_markets"], f["relevance_central_banks"]
+    return [("Sektoren", ", ".join(AREAS[a] for a in f["areas"]) or "keiner der fünf"),
+            ("Bezug zum Trend", _radar_line(f, names)),
+            ("Neuheitsgrad", f"{'🔥' * f['novelty']} {NOVELTY[f['novelty']]} ({f['novelty']} von 3)"),
+            ("Warum interessant", _md(why or f["why_relevant"])),
+            ("Vertiefen", _md(deepen.strip()) if deepen else None),
+            ("Umsetzungsstand", MATURITY[f["maturity"]]),
+            ("Quellentyp", SOURCE_TYPES[f["source_type"]]),
+            ("Branchen-Relevanz", f"🏦 Finanzmärkte {fm} · Zentralbanken {cb}")]
+
+
 def _publication(r: dict, n: int, names: dict, why: str | None, deepen: str | None = None) -> list[str]:
-    """One publication with everything the team needs: what, why interesting, what to deepen, radar, relevance."""
-    f = r["radar"]
-    return [f"#### [{n}] {_title(r)}", ""] + _rows(
-        ("Quelle", f"{_md(r['publisher'] or r['source_name'])}, {_de(finding_date(r))}"),
-        ("Art", _flags(f)),
-        ("Worum es geht", _md(f["what_is_new"])),
-        ("Warum interessant", _md(why or f["why_relevant"])),
-        ("Vertiefen", _md(deepen.strip()) if deepen else None),
-        ("Bezug zum Radar", _radar_line(f, names)),
-        ("Relevanz", _level_line(f)))
+    """One publication: evidence first, then the classification (same rows as the app's card)."""
+    return [f"#### [{n}] {_title(r)}", ""] + _rows(*evidence_rows(r), *classification_rows(r["radar"], names, why, deepen))
 
 
 def _importance(r: dict) -> tuple:
@@ -671,7 +689,8 @@ def _importance(r: dict) -> tuple:
 
 
 def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Settings, trends: list[dict],
-                    runs: list[dict], now: datetime, store: Store | None = None) -> tuple[str, str]:
+                    runs: list[dict], now: datetime, store: Store | None = None,
+                    publication: list[str] | None = None) -> tuple[str, str]:
     names = {t["id"]: t["name"] for t in trends}
     entries = source_entries(settings)
     sources = {s["id"]: s for s in load_sources_all(settings)}
@@ -711,7 +730,7 @@ def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Se
         md += ["_Keine._", ""]
     else:
         if any(r["radar"]["relation"] in SIGNAL_MARK for r in core):
-            md += [f"_Bezug zum Radar: {SIGNAL_LEGEND}._", ""]
+            md += [f"_Bezug zum Trend: {SIGNAL_LEGEND}._", ""]
 
         def cards(group):
             return [line for r, a in group
@@ -729,8 +748,9 @@ def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Se
         else:
             md += cards(others)
 
+    md += publication or []                     # "## 3. Lesetipp des Monats" (trendscan.publish)
     ok = sum(r["status"].startswith("✅") for r in rows_cov)
-    md += ["## 3. Scanabdeckung", "",
+    md += [f"## {4 if publication else 3}. Scanabdeckung", "",
            f"- **Erreichbar:** {ok} von {len(rows_cov)} Quellen automatisch geprüft"  # rest: manual / unreachable
            + (f"; ⚠️ nicht geprüft oder nicht erreichbar: {_md(', '.join(unreachable))}." if unreachable
               else ", alle erreichbar."
@@ -776,15 +796,24 @@ def _topic(t: dict, sel: Selection, names: dict) -> list[str]:
     return [f"#### {SIGNAL_MARK.get(t['relation'], '')}{_md(t['title'])}", ""] + _rows(
         ("Was ist passiert", linkify(t["facts"], sel)),
         ("Warum wichtig", linkify(t["assessment"], sel)),
-        ("Bezug zum Radar", relation_text(t["relation"], t["trend_ids"], names)),
-        ("Reifegrad", f"{t['maturity']} – {linkify(t['evidence'], sel)}" if t["evidence"].strip() else t["maturity"]),
-        ("Relevanz", f"Finanzmärkte {t['relevance_financial_markets']} · Zentralbanken {t['relevance_central_banks']}"),
+        ("Bezug zum Trend", relation_text(t["relation"], t["trend_ids"], names)),
+        ("Umsetzungsstand", f"{t['maturity']} – {linkify(t['evidence'], sel)}" if t["evidence"].strip() else t["maturity"]),
+        ("Branchen-Relevanz", f"🏦 Finanzmärkte {t['relevance_financial_markets']} · Zentralbanken {t['relevance_central_banks']}"),
         ("Vertiefen", linkify(t["deepen"], sel) if t["deepen"].strip() else None),
         ("Weitere Quellen", _cites(t["refs"], sel, text)))
 
 
+def _week_line(signals: int, known: int) -> str:
+    """'**Diese Woche:** keine neuen Trendsignale; Schwerpunkt Weiterentwicklung bestehender Trends (6 Entwicklungen).'"""
+    dev = f"{known} Entwicklung{'en' if known != 1 else ''} in bestehenden Radartrends"
+    if not signals:
+        return f"**Diese Woche:** keine neuen Trendsignale; Schwerpunkt ist die Weiterentwicklung bestehender Trends ({dev})."
+    return f"**Diese Woche:** {_signals_text(signals)} zur Diskussion im Team und {dev}."
+
+
 def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Settings, trends: list[dict],
-                    runs: list[dict], now: datetime, self_check: list[tuple[str, str]]) -> tuple[str, str]:
+                    runs: list[dict], now: datetime, self_check: list[tuple[str, str]],
+                    publication: list[str] | None = None) -> tuple[str, str]:
     names = {t["id"]: t["name"] for t in trends}
     n_rel = len(sel.relevant)
     by_area = Counter(a for r in sel.relevant for a in r["radar"]["areas"])
@@ -797,6 +826,8 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
               + " · ".join(f"{AREAS[a]} {by_area.get(a, 0)}" for a in AREAS))
     md = _header("scouting", sel, now)
     md += ["## 1. Executive Summary", ""]
+    if syn and topics:                       # the result of the week first, from the counts (user decision 2026-11-25)
+        md += [_week_line(len(signals), len(known)), ""]
     md.append(linkify(syn["executive_summary"], sel) if syn else
               ("**Im Zeitraum keine relevanten Entwicklungen gefunden.**" if not n_rel else _missing(problem)))
     md += ["", glance, ""]
@@ -821,7 +852,9 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
                        "🌳 Obertrend, verbindet mehrere Radartrends._", ""]
             md += [line for t in known for line in _topic(t, sel, names)]
 
-    md += ["## 3. Neue Buzzwords und Begriffe", ""]
+    md += publication or []                     # "## 3. Trend News der Woche" (trendscan.publish)
+    k = 4 if publication else 3
+    md += [f"## {k}. Neue Buzzwords und Begriffe", ""]
     if syn and syn["buzzwords"]:
         md += ["| Begriff | Erklärung | Hype/Marketing | Quellen |", "|---|---|---|---|"]
         md += [f"| {_md(b['term'])} | {_md(b['explanation'])} | {'⚠️ ja' if b['hype'] else 'nein'} | "
@@ -830,7 +863,7 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
         md.append(_missing(problem) if (n_rel and not syn) else "_Keine neuen Begriffe im Zeitraum._")
     md += [""]
 
-    md += ["## 4. Quellenverzeichnis", ""]
+    md += [f"## {k + 1}. Quellenverzeichnis", ""]
     if sel.relevant:
         md += _fold(f"{n_rel} nummerierte Quellen anzeigen",
                     [f"{sel.refs[r['item_id']]}. {_title(r)} – {_md(r['publisher'] or r['source_name'])}, "
@@ -883,7 +916,7 @@ def finding_csv(rows: list[dict], names: dict, refs: dict[str, int]) -> str:
     w = csv.writer(buf, delimiter=";")
     w.writerow(["Nr.", "Beziehung", "Trends", "Bezeichnung", "Bereiche", "Titel", "Datum", "Quelle", "Kanal",
                 "Gefunden über", "URL", "Was ist neu (laut Quelle)", "Warum interessant (Einschätzung)",
-                "Begründung", "Reifegrad", "Quellentyp", "Neue Version/Aktualisierung", "Neuheit (1-3)",
+                "Begründung", "Umsetzungsstand", "Quellentyp", "Neue Version/Aktualisierung", "Neuheit (1-3)",
                 "Relevanz Finanzmärkte", "Relevanz Zentralbanken", "Status"])
     for r in sorted(rows, key=lambda r: (refs.get(r["item_id"], 10**6), finding_date(r))):
         f = r["radar"] if r["radar_status"] == "done" and r["radar"] else None
@@ -904,25 +937,47 @@ def finding_csv(rows: list[dict], names: dict, refs: dict[str, int]) -> str:
 
 def build_report(settings: Settings, store: Store, mode: str, start: date, end: date,
                  analyzer: GeminiAnalyzer | None = None, now: datetime | None = None,
-                 self_check: list[tuple[str, str]] | None = None) -> Report:
+                 self_check: list[tuple[str, str]] | None = None, fetch=None) -> Report:
+    """`fetch` reads a publication's full text for the Lesetipp (default: trendscan.documents.fetch_document)."""
+    from . import publish                       # imports this module: loaded here, not at the top
     now = now or datetime.now().astimezone()
     _, trends = load_trends(settings.trends_file, settings.trend_radar_file)
     names = {t["id"]: t["name"] for t in trends}
+    # Only what TrendScan really collected: the period never starts before the first collection. Older
+    # findings are just what the feeds still listed that day (user decision 2026-11-25).
+    since = None
+    if first := store.first_collection():
+        began = datetime.fromisoformat(first).astimezone().date()
+        if start < began <= end:
+            start, since = began, began
     sel = select(store, settings, mode, start, end)
+    sel.since = since
     runs = store.runs_between(*period_bounds(start, end))
     if analyzer is None:
         analyzer = GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model, timeout_s=SYNTHESIS_TIMEOUT_S)
     syn, problem = synthesize(analyzer, mode, sel, trends)
     if mode == "scanning":
-        md, summary = render_scanning(sel, syn, problem, settings, trends, runs, now, store)
+        assessed = {a["ref"]: a for a in (syn or {}).get("assessments", [])}
+        worth = [r for r in sorted(sel.relevant, key=_importance)       # the "Lesenswert" group, same order
+                 if (assessed.get(sel.refs[r["item_id"]], {}).get("deepen") or "").strip()]
+        reviews = publish.write_reviews(analyzer, worth, store.get_item, fetch or publish.fetch_document) \
+            if syn and worth else []
+        part = publish.render_reviews(reviews, syn, bool(worth))
+        texts = sum("review" in x for x in reviews)
+        md, summary = render_scanning(sel, syn, problem, settings, trends, runs, now, store, publication=part)
     else:
-        md, summary = render_scouting(sel, syn, problem, settings, trends, runs, now, self_check or [])
+        pieces, news_problem = publish.write_news(analyzer, syn, sel) if syn else ([], "")
+        part = publish.render_news(pieces, news_problem, syn, now)
+        texts = len(pieces)
+        md, summary = render_scouting(sel, syn, problem, settings, trends, runs, now, self_check or [],
+                                      publication=part)
     counts = {"rows": len(sel.rows), "relevant": len(sel.relevant), "waiting": len(sel.waiting), "scans": len(runs),
               "signals": (sum(t["relation"] in SIGNALS for t in syn["topics"]) if syn and mode == "scouting"
                           else sum(r["radar"]["relation"] in SIGNALS for r in sel.relevant)),
               "updates": sum(r["radar"]["is_update"] for r in sel.relevant),
               "deepen": sum(bool((a.get("deepen") or "").strip())
-                            for a in (syn or {}).get("assessments", []) + (syn or {}).get("topics", []))}
+                            for a in (syn or {}).get("assessments", []) + (syn or {}).get("topics", [])),
+              "texts": texts}
     return Report(mode, start, end, md, finding_csv(sel.rows, names, sel.refs), summary, counts,
                   problem if sel.relevant and not syn else "")
 

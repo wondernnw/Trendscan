@@ -11,8 +11,8 @@
 
 **Di, 24.11., ca. 12:00**
 - [ ] App neu starten: `streamlit run app.py`
-- [ ] **Statusleiste** oben auf der Startseite prüfen: *Daily collection* zeigt **✅ Done today**.
-  - Zeigt sie **⏳ Not yet today**: Der Sonderbericht im nächsten Schritt sammelt vorher selbst. Er dauert dann 3–8 Minuten statt 1 Minute.
+- [ ] **Statusleiste** oben auf der Startseite prüfen: *Today's collection* zeigt **✅ Completed**.
+  - Zeigt sie **⏳ Not yet run**: Der Sonderbericht im nächsten Schritt sammelt vorher selbst. Er dauert dann 3–8 Minuten statt 1 Minute.
 - [ ] **Trend Scouting** → *Create a report for a special period*
   - Zeitraum: **18.11.2026 – 24.11.2026**
   - **Send by email: aus**
@@ -52,28 +52,35 @@
 2. **Trends und Entwicklungen** ← *der Kern*. Jedes Thema steht **genau einmal**, als Karte:
    - *Was ist passiert* (Fakten mit Quellen)
    - *Warum wichtig* (Einschätzung)
-   - *Bezug zum Radar*
-   - *Reifegrad*
-   - *Relevanz* für Finanzmärkte und Zentralbanken
+   - *Bezug zum Trend*
+   - *Umsetzungsstand* (Forschung, Ankündigung, Pilot, produktive Anwendung)
+   - *Branchen-Relevanz* für Finanzmärkte und Zentralbanken
    - wo es sich lohnt: eine **konkrete Frage zum Vertiefen**
 3. Zwei Gruppen:
    - **Mögliche Trendsignale – zur Diskussion im Team**: nur **🌱 völlig neue Themen**, ohne Bezug zu bestehenden Radartrends. Steht dort „(0)“, war in dieser Woche nichts wirklich Neues dabei. Das ist ein Ergebnis und kein Fehler.
    - **Entwicklungen in bestehenden Radartrends**: was sich in unseren Trends tut, einschließlich **🌿 Teiltrend** (neuer Aspekt eines Radartrends) und **🌳 Obertrend** (verbindet mehrere Radartrends).
-4. **Buzzwords**: neue Begriffe; Marketing-Begriffe sind markiert.
-5. Auf eine Quellenangabe **[n]** klicken: Sie öffnet die Originalquelle.
-6. Erwähnen, nicht öffnen: Der **Technische Anhang** am Ende zeigt Methode, Suchprotokoll und Selbstprüfung.
+4. **Trend News der Woche**: 1–3 kurze Texte zur internen Veröffentlichung, nur zu Themen mit Funden von mindestens zwei verschiedenen Quellen. Vor dem Veröffentlichen kurz prüfen; Download über **⬇️ Trend News (.md)**.
+5. **Buzzwords**: neue Begriffe; Marketing-Begriffe sind markiert.
+6. Auf eine Quellenangabe **[n]** klicken: Sie öffnet die Originalquelle.
+7. Erwähnen, nicht öffnen: Der **Technische Anhang** am Ende zeigt Methode, Suchprotokoll und Selbstprüfung.
 
 **Selbstprüfung in einem Satz:** Vor dem Bericht fragt TrendScan Gemini, welche wichtigen Entwicklungen der Woche noch fehlen, und sucht gezielt danach.
 
 ### 4. Quellenscanning-Bericht (3 Min.) → *Function* umschalten
 1. **Auf einen Blick**: neue relevante Veröffentlichungen, neue Ausgaben, mögliche Trendsignale, Anzahl mit Vertiefungsempfehlung.
 2. **Lesenswert – Vertiefung empfohlen**: die wenigen Veröffentlichungen, die sich zum genauen Lesen lohnen, jeweils mit einem **konkreten Hinweis, was man vertiefen sollte**.
-3. **Weitere relevante Veröffentlichungen**: alle übrigen, jede genau einmal und **zugeklappt**. Die Titelzeile ist sichtbar, ein Klick öffnet die Karte mit *Worum es geht*, *Warum interessant* und *Bezug zum Radar*.
-4. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …) und stehen mit Link im Bericht. Ist eine Quelle auffällig lange still, wird sie ebenfalls genannt.
+3. **Weitere relevante Veröffentlichungen**: alle übrigen, jede genau einmal und **zugeklappt**. Die Titelzeile ist sichtbar, ein Klick öffnet die Karte mit *Worum es geht*, *Warum interessant* und *Bezug zum Trend*.
+4. **Lesetipp des Monats**: Review von 1–2 lesenswerten Publikationen, aus dem Volltext geschrieben (Kernaussagen, Was ist neu, Grenzen). Ist eine PDF nicht lesbar, steht das dort.
+5. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …) und stehen mit Link im Bericht. Ist eine Quelle auffällig lange still, wird sie ebenfalls genannt.
 
 ### 5. E-Mail, Funde und Verlauf (2 Min.)
 - **E-Mail:** Sie enthält den Kurzüberblick mit drei Kennzahlen. Der vollständige Bericht hängt als **HTML-Seite** an und öffnet sich in jedem Browser, auch ohne TrendScan. Die heruntergeladene .html-Datei zeigen.
-- **🔎 Findings**: Filter nach Zeitraum, Themenfeld und Relevanz. Der Reiter **🌱 Possible trend signals** zeigt nur völlig neue Themen. Download als **.csv** für Excel.
+- **🔎 Findings**: Filter nach Zeitraum (Standard: letzte 7 Tage), Themenfeld und Text.
+  - Alle Reiter zeigen dieselbe Karte wie der Quellenscanning-Bericht: oben Quelle, Datum und *Worum es geht*; darunter **🤖 Gemini's classification** mit Sektoren, Bezug zum Trend, Neuheitsgrad (🔥 1–3), Warum interessant, Umsetzungsstand, Quellentyp und Branchen-Relevanz. Die Bewertung macht das Team.
+  - **🗞 Recent findings**: die relevanten Funde, neueste zuerst.
+  - **🗂 All**: alle Funde, auch die als nicht relevant eingestuften; Gruppen per Klick ein- und ausblenden.
+  - **🔗 By radar trend**: die relevanten Funde nach Radartrend, nur Trends mit Funden von mindestens zwei verschiedenen Quellen.
+  - Die Fundliste gibt es beim Bericht als **.csv** für Excel.
 - **Ältere Berichte:** erst Jahr, dann Bericht wählen. **🔍 Search in all reports** findet ein Thema in allen Berichten.
 
 ### 6. Feedback einholen (2 Min.)

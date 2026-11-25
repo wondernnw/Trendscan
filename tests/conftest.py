@@ -42,3 +42,6 @@ def no_network(monkeypatch, request):
         raise AssertionError("test tried to use the network")
     for name in ("bing_news", "hackernews", "watch_page", "page_details", "probe_editions"):
         monkeypatch.setattr(discovery, name, offline)
+    from trendscan import publish                   # full texts for the Lesetipp: never fetched in tests
+    from trendscan.documents import Document
+    monkeypatch.setattr(publish, "fetch_document", lambda item, *a, **k: Document("inaccessible", "Test: offline"))

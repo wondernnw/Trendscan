@@ -401,7 +401,8 @@ def test_a_short_technology_name_in_a_report_title_stays_a_trend():
 def test_trend_name_equal_to_its_id_is_not_repeated():
     from trendscan.radar import relation_text
     names = {"BOAT": "BOAT", "AIA": "KI-Agenten"}
-    assert relation_text("subtrend", ["BOAT", "AIA"], names) == "Teiltrend von BOAT, AIA KI-Agenten"
+    assert relation_text("subtrend", ["BOAT", "AIA"], names) == "Teiltrend von BOAT, KI-Agenten (AIA)"
+    assert relation_text("related", ["AIA"], names) == "KI-Agenten (AIA)"     # after the label "Bezug zum Trend"
 
 
 def test_keep_terms_undoes_german_translations_of_technical_terms():

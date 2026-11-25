@@ -510,6 +510,14 @@ class Store:
                 return r["finished_at"]
         return None
 
+    def first_collection(self) -> str | None:
+        """Start (UTC ISO) of the first successful collection, or None. Findings published before it are
+        only what the feeds still listed then, so the app does not show them (user decision 2026-11-25)."""
+        with self._conn() as c:
+            row = c.execute("""SELECT MIN(started_at) FROM scan_runs WHERE status = 'ok' AND report LIKE '%source_log%'
+                               AND report NOT LIKE '%"queries_only": true%'""").fetchone()
+        return row[0] if row else None
+
     def recent_runs(self, limit: int = 10) -> list[dict]:
         with self._conn() as c:
             rows = c.execute("SELECT * FROM scan_runs ORDER BY run_id DESC LIMIT ?", (limit,)).fetchall()

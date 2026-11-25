@@ -125,7 +125,10 @@ def test_scanning_report_follows_the_template(data):
     md = rep.markdown
     assert rep.filename == "Quellenscanning_2026-11-30"
     heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Kurzüberblick", "## 2. Neue relevante Veröffentlichungen", "## 3. Scanabdeckung"]
+    assert heads == ["## 1. Kurzüberblick", "## 2. Neue relevante Veröffentlichungen", "## 3. Lesetipp des Monats",
+                     "## 4. Scanabdeckung"]
+    tip = md.split("## 3. Lesetipp des Monats")[1].split("## 4.")[0]     # tests are offline: no full text
+    assert "Keine Review: kein Volltext lesbar (Test: offline)" in tip and "**Kernaussagen:**" not in tip
     assert "DRAFT" not in md and "APPROVED" not in md and "Neuer Trend" not in md
     assert "Web candidate" not in md and "Outside the period" not in md and "Noise" not in md   # other function / period / irrelevant
     # citations link to the source; invalid ones are dropped
@@ -137,18 +140,18 @@ def test_scanning_report_follows_the_template(data):
     assert "- **Quelle:** Example, 05.11.2026" in worth and "- **Warum interessant:** Neue Radar-Ausgabe." in worth
     assert "- **Vertiefen:** Welche Trends sind neu im Radar?" in worth and "- **Worum es geht:** " in worth
     assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in worth
-    assert "- **Bezug zum Radar:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in worth
-    assert "- **Relevanz:** Finanzmärkte gering · Zentralbanken hoch" in worth
+    assert "- **Bezug zum Trend:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in worth
+    assert "- **Branchen-Relevanz:** 🏦 Finanzmärkte gering · Zentralbanken hoch" in worth
     rest = md.split("### Weitere relevante Veröffentlichungen (1)")[1].split("## 3.")[0]
     assert "<summary>🌿 [1] Finding 2 — Example, 06.11.2026</summary>" in rest      # folded, title visible
     assert "_Zum Aufklappen auf eine Veröffentlichung klicken._" in rest
-    legend = ("_Bezug zum Radar: 🌱 neues Signal, kein Bezug zu bestehenden Radartrends (mögliches Trendsignal) · "
+    legend = ("_Bezug zum Trend: 🌱 neues Signal, kein Bezug zu bestehenden Radartrends (mögliches Trendsignal) · "
               "🌿 Teiltrend eines Radartrends · 🌳 Obertrend, verbindet mehrere Radartrends._")
     section = md.split("## 2. Neue relevante Veröffentlichungen")[1]
     assert md.count(legend) == 1 and section.index(legend) < section.index("### Lesenswert")   # once, at the top
     assert "#### [1]" not in rest and "- **Quelle:** Example, 06.11.2026" in rest
     assert "Herstellerangabe zum Teilaspekt." in rest and "⚠️ Herstellerangabe" in rest
-    assert "🌿 Teiltrend von QC Quantencomputing" in rest
+    assert "🌿 Teiltrend von Quantencomputing (QC)" in rest
     assert "- **Vertiefen:**" not in rest                      # blank hint: no line
     assert md.count("#### [2]") == 1 and md.count("[1] Finding 2") == 1
     assert "**Auf einen Blick:** 2 neue relevante Veröffentlichungen aus 1 von 15 Quellen · 1 neue Ausgaben/Versionen" \
@@ -157,7 +160,7 @@ def test_scanning_report_follows_the_template(data):
     for gone in ("Keine neuen relevanten Inhalte", "Mögliche Trendsignale (zu prüfen)", "## 4. Empfehlungen",
                  "Offene Fragen", "Vertiefungsquellen", "Alle relevanten Veröffentlichungen"):
         assert gone not in md
-    cover = md.split("## 3. Scanabdeckung")[1].split("Technischer Anhang")[0]
+    cover = md.split("## 4. Scanabdeckung")[1].split("Technischer Anhang")[0]
     assert "- **Erreichbar:** " in cover and "nicht geprüft oder nicht erreichbar: " in cover and "4 Stanford HAI" in cover
     assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): " in cover
     # admin content only in the folded appendix
@@ -199,11 +202,13 @@ def test_scouting_report_follows_the_template(data):
     md = rep.markdown
     assert rep.filename == "Trend_Scouting_2026-11-30"
     heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Executive Summary", "## 2. Trends und Entwicklungen", "## 3. Neue Buzzwords und Begriffe",
-                     "## 4. Quellenverzeichnis"]
+    assert heads == ["## 1. Executive Summary", "## 2. Trends und Entwicklungen", "## 3. Trend News der Woche",
+                     "## 4. Neue Buzzwords und Begriffe", "## 5. Quellenverzeichnis"]
+    assert "kein Thema mit Funden von mindestens 2 verschiedenen Quellen" in md     # one publisher only
     assert "Finding 2" not in md and "Web candidate" in md and "Neuer Trend" not in md
     assert "Kurz: Agentic Payments [\\[1\\]](https://good.example/w)." in md
     assert "**Auf einen Blick:** 1 relevante Funde · 1 mögliches Trendsignal · 1 zum Vertiefen · " in md
+    assert "## 1. Executive Summary\n\n**Diese Woche:** 1 mögliches Trendsignal zur Diskussion im Team und " in md
     # each topic once, as a card; only really new topics are trend signals, sub-trends are developments
     part = md.split("## 2. Trends und Entwicklungen")[1].split("## 3.")[0]
     signals = part.split("### Mögliche Trendsignale – zur Diskussion im Team (1)")[1].split("### Entwicklungen")[0]
@@ -213,14 +218,14 @@ def test_scouting_report_follows_the_template(data):
     assert "#### 🌿 Quantum Sensing" in known and "🌿 Teiltrend eines Radartrends · 🌳 Obertrend" in known
     assert "- **Was ist passiert:** Pilot [\\[1\\]](https://good.example/w)." in signals      # [99] dropped
     assert "- **Warum wichtig:** Wichtig." in signals
-    assert "- **Bezug zum Radar:** Neues Signal (kein Bezug zu bestehenden Radartrends)" in signals
-    assert "- **Bezug zum Radar:** Teiltrend von QC Quantencomputing" in known              # ZZ dropped
-    assert "- **Reifegrad:** Pilot – Pilot [\\[1\\]](https://good.example/w)." in signals
-    assert "- **Relevanz:** Finanzmärkte hoch · Zentralbanken mittel" in signals
+    assert "- **Bezug zum Trend:** Neues Signal (kein Bezug zu bestehenden Radartrends)" in signals
+    assert "- **Bezug zum Trend:** Teiltrend von Quantencomputing (QC)" in known              # ZZ dropped
+    assert "- **Umsetzungsstand:** Pilot – Pilot [\\[1\\]](https://good.example/w)." in signals
+    assert "- **Branchen-Relevanz:** 🏦 Finanzmärkte hoch · Zentralbanken mittel" in signals
     assert "- **Vertiefen:** Wer haftet, wenn der Agent zahlt?" in signals and signals.count("- **Vertiefen:**") == 1
-    assert "#### QC Quantencomputing" in known and "- **Bezug zum Radar:** Entwicklung in QC Quantencomputing" in known
+    assert "#### Quantencomputing (QC)" in known and "- **Bezug zum Trend:** Entwicklung in Quantencomputing (QC)" in known
     assert part.count("#### ") == 3
-    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 5.", "Empfehlung",
+    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 6.", "Empfehlung",
                  "Offene Fragen", "**Hypothese:**"):
         assert gone not in md
     assert "| AgentPay | Marketingbegriff. | ⚠️ ja | [\\[1\\]](https://good.example/w) |" in md
@@ -462,6 +467,8 @@ def test_scouting_without_signals_lists_only_developments(data):
     assert "### Entwicklungen in bestehenden Radartrends (1)" in part
     assert "🌱 neues Signal" not in part                                    # no legend without signals
     assert rep.counts["signals"] == 0 and rep.counts["deepen"] == 0
+    assert ("## 1. Executive Summary\n\n**Diese Woche:** keine neuen Trendsignale; Schwerpunkt ist die "
+            "Weiterentwicklung bestehender Trends (1 Entwicklung in bestehenden Radartrends).") in rep.markdown
 
 
 def test_delete_report_removes_report_and_finding_list_only(tmp_path):
@@ -523,3 +530,17 @@ def test_trend_ids_are_recognised_in_any_usual_form():
     trends = [{"id": "AIA", "name": "KI-Agenten"}, {"id": "PQC", "name": "Post Quantum Kryptographie"}]
     assert resolve_trend_ids(["aia", "Post Quantum Kryptographie", "AIA KI-Agenten", "ZZ", "Quantum"], trends) \
         == ["AIA", "PQC"]
+
+
+def test_a_report_never_starts_before_the_first_collection(data):
+    import sqlite3
+    settings, store = data
+    with sqlite3.connect(settings.db_path) as c:              # the first collection was on 6 November
+        c.execute("UPDATE scan_runs SET started_at = '2026-11-06T08:00:00+00:00', "
+                  "finished_at = '2026-11-06T08:10:00+00:00'")
+    rep = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW)
+    assert "_Zeitraum 06.11.2026 – 30.11.2026 (TrendScan sammelt seit 06.11.2026) · " in rep.markdown
+    assert "Radar \\[2026\\]" not in rep.markdown          # published 5 November: only the feed's backlog
+    assert rep.start == date(2026, 11, 6) and rep.filename == "Quellenscanning_2026-11-30"   # email shows the real period
+    early = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 5), analyzer=Writer(), now=NOW)
+    assert "sammelt seit" not in early.markdown             # a period entirely before: left as it is

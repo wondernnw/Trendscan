@@ -50,19 +50,22 @@ RELATIONS = {"new_trend": "Neues Signal (kein Bezug zu bestehenden Radartrends)"
 
 
 def trend_label(trend_id: str, names: dict[str, str]) -> str:
-    """'AIA KI-Agenten'; just 'BOAT' when the radar's name is the ID itself (or missing)."""
+    """'KI-Agenten (AIA)'; just 'BOAT' when the radar's name is the ID itself (or missing)."""
     name = (names.get(trend_id) or "").strip()
-    return trend_id if not name or name == trend_id else f"{trend_id} {name}"
+    if not name or name == trend_id:
+        return trend_id
+    return name if name.endswith(f"({trend_id})") else f"{name} ({trend_id})"
 
 
 def relation_text(relation: str, trend_ids: list[str], names: dict[str, str]) -> str:
-    """'Teiltrend von AIA KI-Agenten', 'Obertrend, verbindet AIA KI-Agenten, DLT …', 'Neues Signal (…)'."""
+    """'Teiltrend von KI-Agenten (AIA)', 'Obertrend, verbindet …', 'Neues Signal (…)'; for a plain
+    relation just the trend names (shown after the label "Bezug zum Trend")."""
     trends = ", ".join(trend_label(t, names) for t in trend_ids)
     if relation in ("new_trend", "none"):
         return RELATIONS[relation]
     if not trends:
         return "Bezug zu mehreren Themen (keine einzelne Trend-ID)"
-    return f"{RELATIONS[relation]} {trends}"
+    return trends if relation == "related" else f"{RELATIONS[relation]} {trends}"
 # How to tell sub-trends, super-trends and plain developments apart (user decision 2026-11-22):
 # a single product, release or deal is a development IN a trend, never a sub-trend.
 RELATION_RULES = """\
@@ -82,6 +85,7 @@ SIGNALS = ("new_trend",)
 AREAS = {"data_ai": "Data & AI", "digital_transformation": "Digital Transformation",
          "fintech": "Finanztechnologien", "dlt": "Distributed Ledger Technology (DLT)",
          "cybersecurity": "Cybersecurity"}
+NOVELTY = {1: "inkrementell", 2: "bemerkenswert", 3: "möglicherweise bedeutende Veränderung"}
 MATURITY = {"research": "Forschung", "announcement": "Ankündigung", "pilot": "Pilot",
             "production": "produktive Anwendung", "unclear": "unklar"}
 SOURCE_TYPES = {"research": "Forschung (Preprint/Paper)", "report": "Studie/Bericht", "news": "News",

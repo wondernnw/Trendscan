@@ -7,7 +7,7 @@ Tool of the Technology Trend & Innovation Management team for two functions:
 | Question | Is there anything relevant and new in our selected sources? | Which new technology trends and signals are out there? |
 | Where | The rarely publishing sources of `reference/Quellenportfolio_Tech_Trend_Scouting.md` (32 entries incl. 7 team additions in section 8, e.g. ECB and BIS publications; its column "Funktion" documents the split): reports, radars, journals, institutions; feeds and watched overview pages; 5 sources cannot be read automatically and are listed as "manuell prüfen"; no free web search | The news portals of the source portfolio (MIT TR, IEEE Spectrum, heise, Hacker News, Hugging Face Daily Papers, Finextra, Google Threat Intelligence blog, InfoQ, NIST News), free web search in the five areas (Bing News per area, per radar trend and open queries; only quality sites) |
 | Looks for | New publications, **new versions and substantial updates** of studies, reports and radars | Breakthroughs, research, start-ups, open source, new applications, adoption |
-| Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (each once: first "Lesenswert – Vertiefung empfohlen" with a concrete hint what to deepen, then the others; each with why it is interesting and its radar relation incl. possible trend signals) · Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends) · Buzzwords · Quellenverzeichnis |
+| Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (each once: first "Lesenswert – Vertiefung empfohlen" with a concrete hint what to deepen, then the others; each with why it is interesting and its radar relation incl. possible trend signals) · **Lesetipp des Monats** (review of 1–2 "Lesenswert" publications written from the full text, text proposal for internal publication) · Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary (starting with the result of the week) · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends) · **Trend News der Woche** (1–3 short news pieces on topics backed by at least two different publishers, text proposal for internal publication) · Buzzwords · Quellenverzeichnis |
 | Schedule | 1st of the month, 12:00, for the previous month | Fridays 12:00, for the last 7 days (with a self-check for missed developments) |
 
 Focus areas: **Data & AI, Digital Transformation, Finanztechnologien, Distributed Ledger Technology (DLT),
@@ -29,7 +29,7 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   the source. Quellenscanning: every relevant publication once with "Warum interessant" and the radar
   relation; the few worth a deep dive come first, with a concrete "Vertiefen" hint; the others follow as
   folded cards (title line visible; 🌱 neues Signal, 🌿 Teiltrend, 🌳 Obertrend). Trend Scouting: the same
-  logic, each topic once as a card (Was ist passiert · Warum wichtig · Bezug zum Radar · Reifegrad ·
+  logic, each topic once as a card (Was ist passiert · Warum wichtig · Bezug zum Trend · Umsetzungsstand ·
   Relevanz · Vertiefen as a concrete question where worth it), grouped as "Mögliche Trendsignale – zur
   Diskussion im Team" (only really new topics, 🌱) and "Entwicklungen in bestehenden Radartrends" (incl.
   🌿 Teiltrend, 🌳 Obertrend). A possible trend signal is always a new topic without relation to the radar;
@@ -77,10 +77,11 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
 
 ### The app
 
-A reader for both functions (switch in the sidebar). At the very top, a **status bar**: has today's
-daily collection run (or is it running), how many new findings it brought (classified, waiting for
-Gemini, sources not reachable), and when the next collection and the next report come; a failed run
-or a Gemini pause shows a warning. **ℹ️ How TrendScan works** explains the four steps with the
+A reader for both functions (switch in the sidebar). At the very top, a **status bar**: *Today's
+collection* is ✅ Completed (also with zero new findings), 🔄 Running, ❌ Failed, ⏳ Not yet run or
+❔ Status unavailable (run history unreadable, or a run that never reported back), always with the time
+the last successful run finished; then how many new findings it brought for the selected function (never the total of both;
+classified, waiting for Gemini – counted live –, sources not reachable), and when the next collection and the next report come. **ℹ️ How TrendScan works** explains the four steps with the
 actual schedule times. Below, the **latest report** of the
 selected function; older reports are chosen by year, then report, and downloaded with their
 finding list (.csv). **🔍 Search in all reports** lists every report that mentions a term (with the
@@ -88,7 +89,15 @@ matching lines) and opens it. Reports are kept in one folder per year: `data/rep
 **Delete a report:** sidebar → ⚙️ Admin → *Delete a report* (the report shown is preselected; a
 confirmation dialog asks first). The report and its finding list are deleted; the findings stay in
 TrendScan, so the report can be created again for the same period.
-Below, the **findings** collected since, with filters. Creating a report by hand is the exception
+Below, the **findings**, filtered by period (default: last 7 days), area or text. No period reaches back before the first collection: older entries are only what the feeds still listed that day, so they are not shown ("📅 … TrendScan started collecting on …"). Reports follow the same rule: a report period never starts before the first collection; the header then says "Zeitraum 21.11.2026 – … (TrendScan sammelt seit 21.11.2026)".
+Every tab uses the same card as the Quellenscanning report: Quelle (publisher, date), Art, Worum es
+geht; then **🤖 Gemini's classification**: Sektoren, Bezug zum Trend (trend names as "Name (ID)"),
+Neuheitsgrad (🔥 1–3, explained), Warum interessant, Umsetzungsstand, Quellentyp, Branchen-Relevanz. The report
+adds "Vertiefen" where worth it. **🗞 Recent findings**: the relevant findings, newest first.
+**🗂 All**: everything collected, also rated not relevant or not yet classified; toggle buttons with
+counts switch groups on and off. **🔗 By radar trend**: the relevant findings by radar trend, only
+trends with findings from at least two different publishers (new patterns outside the radar are not
+detected automatically). Quellenscanning also has **📚 By source**. Creating a report by hand is the exception
 (a special period, or repeating a failed report): "Create a report for a special period" under the
 report. Schedules are set in the sidebar (⏰ Schedules).
 

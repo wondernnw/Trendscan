@@ -20,11 +20,12 @@ import streamlit as st
 
 from trendscan import schedule
 from trendscan.config import load_settings, load_trends, load_web_search
-from trendscan.radar import (AREAS, MATURITY, MODE_NAMES, RELATIONS, SIGNALS, SOURCE_TYPES, RadarReport, belongs_to,
-                             relation_text)
+from trendscan.radar import AREAS, MODE_NAMES, RadarReport, belongs_to, trend_label
 from trendscan.html_report import report_html
-from trendscan.report import (FILE_PREFIX, PREFIXES, default_period, delete_report, finding_date, in_period, list_reports, load_sources_all,
-                              needs_collection, search_reports, wants_self_check)
+from trendscan.publish import SECTION, publication_section
+from trendscan.report import (FILE_PREFIX, PREFIXES, classification_rows, default_period, delete_report, evidence_rows,
+                              finding_date, in_period, list_reports, load_sources_all, needs_collection, search_reports,
+                              wants_self_check)
 from trendscan.runs import ScanBusy, report_from_dict, run_function
 from trendscan.storage import Store
 
@@ -41,8 +42,6 @@ web = load_web_search(settings.sources_file)
 PERIODS = {"Last 7 days": 7, "Last 30 days": 30, "Previous month": "month", "Last 90 days": 90, "All": None,
            "Custom range": "custom"}
 MAX_CARDS = 150        # per list; narrow the filters to see others
-BADGE = {"new_trend": "🌱", "subtrend": "🌿", "supertrend": "🌳", "related": "🔗", "existing": "📊", "none": "⚪",
-         None: "⏳"}
 
 
 def local_time(iso: str | None) -> str:
@@ -241,16 +240,49 @@ def render_how_it_works() -> None:
         st.caption("The Mac must be on. A missed run is caught up when it wakes up or at the next login.")
 
 
-def render_status(mode: str) -> None:
-    """Has today's collection run, what did it bring, when comes the next report?"""
-    runs = store.recent_runs(30)
-    running = next((r for r in runs if r["status"] == "running"), None)
+STALE_RUN = timedelta(hours=24)       # a run "running" for longer than this was killed without a record
+
+
+def collection_status(runs: list[dict], mode: str, now: datetime | None = None) -> tuple[str, dict | None, dict | None]:
+    """Today's collection from the recorded runs: (state, last successful collection, current/failed run).
+    state: "running", "failed", "completed", "not_yet" or "unavailable". Zero new findings is still completed."""
+    now = (now or datetime.now().astimezone()).astimezone()
     full = [r for r in runs if r["status"] == "ok" and r["report"] and "source_log" in r["report"]
             and not r["report"].get("queries_only") and mode in r["report"].get("modes", [mode])]
     last = full[0] if full else None
+    running = next((r for r in runs if r["status"] == "running"), None)
+    if running:
+        began = datetime.fromisoformat(running["started_at"]).astimezone()
+        return ("unavailable" if now - began > STALE_RUN else "running"), last, running
     failed = next((r for r in runs if r["status"] in ("error", "interrupted")), None)
-    if failed and last and failed["run_id"] < last["run_id"]:
-        failed = None                                    # an older failure, fixed by a later run
+    if failed and (last is None or failed["run_id"] > last["run_id"]) \
+            and datetime.fromisoformat(failed["started_at"]).astimezone().date() == now.date():
+        return "failed", last, failed
+    if last and datetime.fromisoformat(last["finished_at"]).astimezone().date() == now.date():
+        return "completed", last, None
+    return "not_yet", last, None
+
+
+STATE_LABEL = {"running": "🔄 Running", "failed": "❌ Failed", "completed": "✅ Completed",
+               "not_yet": "⏳ Not yet run", "unavailable": "❔ Status unavailable"}
+
+
+def render_status(mode: str) -> None:
+    """Has today's collection run, what did it bring, when comes the next report?"""
+    try:
+        runs = store.recent_runs(30)
+        state, last, current = collection_status(runs, mode)
+        mine = [r for r in store.radar_inbox() if belongs_to(r, mode, sources_by_id)]   # this function only
+        waiting = sum(1 for r in mine if r["radar_status"] != "done")
+        if last:                                         # what the last collection added for this function
+            t0, t1 = (datetime.fromisoformat(last[k]) for k in ("started_at", "finished_at"))
+            added = [r for r in mine if t0 <= datetime.fromisoformat(r["first_seen"]) <= t1]
+    except Exception as exc:                             # damaged database, unreadable run record …
+        runs, state, last, current, waiting = [], "unavailable", None, None, None
+        st.caption(f"Could not read the run history: {type(exc).__name__}")
+    failed = next((r for r in runs if r["status"] in ("error", "interrupted")), None)
+    if failed and ((last and failed["run_id"] < last["run_id"]) or state == "failed"):
+        failed = None                                    # fixed by a later run, or shown in the status box
     on = schedule.supported()
     collect_next = schedule.next_run(schedule.status("collect")) if on else None
     report_next = schedule.next_run(schedule.status(mode)) if on else None
@@ -258,31 +290,39 @@ def render_status(mode: str) -> None:
 
     c1, c2, c3 = st.columns(3)
     with c1.container(border=True, height="stretch"):
-        if running:
-            st.metric("Daily collection", "🔄 Running now")
-            st.caption(f"Started {day_time(datetime.fromisoformat(running['started_at']))}. "
-                       "Reload the page later to see its results.")
-        elif last:
-            done = datetime.fromisoformat(last["finished_at"]).astimezone()
-            st.metric("Daily collection", "✅ Done today" if done.date() == date.today() else "⏳ Not yet today")
-            began = datetime.fromisoformat(last["started_at"]).astimezone()
-            span = day_time(began) + (f"–{done:%H:%M}" if done.date() == began.date() and done - began > timedelta(minutes=30)
-                                      else "")
-            st.caption(f"Last: {span}  \nNext: {day_time(collect_next) if collect_next else 'automatic run off'}")
-            if done - began > timedelta(hours=1):
-                st.caption("⚠️ Took long: the Mac was probably asleep. Keep it on power and awake at that time.")
-        else:
-            st.metric("Daily collection", "⏳ None yet")
-            st.caption(f"Next: {day_time(collect_next) if collect_next else 'automatic run off'}")
-    with c2.container(border=True, height="stretch"):
-        rep = last["report"] if last else {}
-        st.metric("New findings (last collection)", rep.get("new", "–") if last else "–")
+        st.metric("Today's collection", STATE_LABEL[state])
+        lines = []
+        if state == "running":
+            lines.append(f"Started {day_time(datetime.fromisoformat(current['started_at']))}. "
+                         "Reload the page later to see its results.")
+        elif state == "failed":
+            lines.append(f"Run of {day_time(datetime.fromisoformat(current['started_at']))}: {current['status']}"
+                         f" – {current['error'] or 'no details'}")
+        elif state == "unavailable" and current:
+            lines.append(f"A run started {day_time(datetime.fromisoformat(current['started_at']))} never "
+                         "reported back (probably stopped). The next run starts normally.")
         if last:
-            notes = [f"{rep.get('classified', 0)} classified by Gemini"]
-            if rep.get("pending"):
-                notes.append(f"⏳ {rep['pending']} waiting for Gemini")
-            if rep.get("source_errors"):
-                notes.append(f"⚠️ {len(rep['source_errors'])} source(s) or searches not reachable")
+            done = datetime.fromisoformat(last["finished_at"]).astimezone()
+            lines.append(f"Last successful run finished: {day_time(done)}")
+        else:
+            lines.append("No successful run yet")
+        lines.append(f"Next: {day_time(collect_next) if collect_next else 'automatic run off'}")
+        st.caption("  \n".join(lines))
+        if last:
+            began = datetime.fromisoformat(last["started_at"]).astimezone()
+            if datetime.fromisoformat(last["finished_at"]) - began > timedelta(hours=1):
+                st.caption("⚠️ Took long: the Mac was probably asleep. Keep it on power and awake at that time.")
+    with c2.container(border=True, height="stretch"):
+        # Numbers of the selected function only, never the total of both (user decision 2026-11-25)
+        rep = last["report"] if last else {}
+        st.metric("New findings (last collection)", len(added) if last else "–")
+        notes = [f"{sum(r['radar_status'] == 'done' for r in added)} of them classified by Gemini"] if last else []
+        if waiting:
+            notes.append(f"⏳ {waiting} waiting for Gemini (classified at the next collection)")
+        errors = [e for e in rep.get("source_log", []) if e.get("status") == "error" and e.get("mode", mode) == mode]
+        if errors:
+            notes.append(f"⚠️ {len(errors)} source(s) or searches not reachable")
+        if notes:
             st.caption("  \n".join(notes))
     with c3.container(border=True, height="stretch"):
         st.metric(f"Next {MODE_NAMES[mode]} report", day_time(report_next) if report_next else "Off")
@@ -291,7 +331,7 @@ def render_status(mode: str) -> None:
     if failed:
         st.warning(f"The run of {day_time(datetime.fromisoformat(failed['started_at']))} did not finish "
                    f"({failed['status']}): {failed['error'] or 'no details'}. The next run tries again.")
-    if last and last["report"].get("gemini_stopped"):
+    if waiting and last and last["report"].get("gemini_stopped"):
         st.warning(f"Gemini paused in the last collection: {last['report']['gemini_stopped']} "
                    "Waiting findings are classified next time.")
 
@@ -352,8 +392,8 @@ if settings.pipeline != "radar":
     st.stop()
 
 st.header(f"{'📚' if mode == 'scanning' else '🧭'} {MODE_NAMES[mode]}")
+render_status(mode)          # first: has today's collection run?
 render_how_it_works()
-render_status(mode)
 
 def relation(r: dict) -> str | None:
     return r["radar"]["relation"] if r["radar_status"] == "done" and r["radar"] else None
@@ -366,39 +406,31 @@ def md(text: str) -> str:
     return text
 
 
+def source_link(r: dict) -> str:
+    url = r["url"] if r["url"].startswith(("https://", "http://")) else None
+    return f"[{md(r['title'])}]({url})" if url else md(r["title"])
+
+
+def publisher(r: dict) -> str:
+    return r["publisher"] or r["source_name"]
+
+
+def rows_md(rows) -> str:
+    return "\n".join(f"- **{label}:** {value}" for label, value in rows if value)
+
+
 def render_card(r: dict) -> None:
+    """The same card in every tab and in the Quellenscanning report (rows from trendscan.report):
+    first the evidence (Quelle, Art, Worum es geht), then Gemini's classification, Sektoren first."""
     f = r["radar"] if relation(r) else None
     with st.container(border=True):
-        url = r["url"] if r["url"].startswith(("https://", "http://")) else None
-        title = f"[{md(r['title'])}]({url})" if url else md(r["title"])
-        st.markdown(f"#### {BADGE[relation(r)]} {title}")
-        meta = [r["publisher"] or r["source_name"], finding_date(r)[:10], r["found_via"] or r["source_name"]]
-        st.caption(" · ".join(md(m) for m in meta if m))
+        st.markdown(f"#### {source_link(r)}")
+        st.markdown(rows_md(evidence_rows(r)))
+        st.markdown("**🤖 Gemini's classification**")
         if not f:
-            st.caption(f"⏳ Waiting for classification ({md(r['radar_error'] or 'not classified yet')}).")
-            if r["summary"]:
-                st.write(md(r["summary"][:400]))
+            st.markdown(f"⏳ Noch nicht eingeordnet ({md(r['radar_error'] or 'wartet auf Gemini')}).")
             return
-        chips = [f"**{relation_text(f['relation'], f['trend_ids'], trend_names)}**"]
-        if f["label"]:
-            chips.append(f"_{md(f['label'])}_")
-        chips.append("🔥" * f["novelty"])
-        if f["is_update"]:
-            chips.append("🔁 new version / update")
-        st.markdown(" · ".join(chips))
-        st.markdown(f"**Was ist neu (laut Quelle):** {md(f['what_is_new'])}")
-        if f["why_relevant"]:
-            st.markdown(f"**Warum interessant (Einschätzung):** {md(f['why_relevant'])}")
-        notes = []
-        if f["reasoning"]:
-            notes.append(f"Einordnung: {md(f['reasoning'])}")
-        info = [", ".join(AREAS[a] for a in f["areas"]) or None, MATURITY[f["maturity"]],
-                ("⚠️ " if f["source_type"] == "vendor" else "") + SOURCE_TYPES[f["source_type"]]]
-        notes.append(" · ".join(x for x in info if x))
-        fm, cb = f["relevance_financial_markets"], f["relevance_central_banks"]
-        if {fm, cb} & {"hoch", "mittel"}:
-            notes.append(f"🏦 Finanzmärkte {fm} · Zentralbanken {cb}")
-        st.caption("  \n".join(notes))
+        st.markdown(rows_md(classification_rows(f, trend_names)))
 
 
 def render_list(items: list[dict], empty: str) -> None:
@@ -411,8 +443,8 @@ def render_list(items: list[dict], empty: str) -> None:
         st.caption(f"Showing the first {MAX_CARDS} of {len(items)}. Narrow the filters, or see the report.")
 
 
-def strongest_first(items: list[dict]) -> list[dict]:
-    return sorted(items, key=lambda r: ((r["radar"] or {}).get("novelty", 0), finding_date(r)), reverse=True)
+def newest_first(items: list[dict]) -> list[dict]:
+    return sorted(items, key=finding_date, reverse=True)
 
 
 # Opened from an email link (…/?item=<id>): show just that finding.
@@ -477,8 +509,14 @@ else:
     path = Path(choice)
     text = path.read_text(encoding="utf-8")
     csv_file = path.with_name(f"Fundliste_{path.stem}.csv")
-    d0, d1, d2 = st.columns(3)
+    d0, d1, d2, d3 = st.columns(4)
     day = f"{stichtag(path):%d.%m.%Y}"
+    publishable = publication_section(text, mode)       # Trend News / Lesetipp, when the report has texts
+    if publishable:
+        name = {"scouting": "Trend_News", "scanning": "Lesetipp"}[mode]
+        d3.download_button(f"⬇️ {SECTION[mode]} (.md)", publishable, file_name=f"{name}_{stichtag(path)}.md",
+                           mime="text/markdown", key=f"dlp_{mode}", width="stretch",
+                           help="Only the text proposal for publication – check facts, dates and names first")
     d0.download_button(f"⬇️ Report {day} (.html)", report_html(text, mode), file_name=f"{path.stem}.html",
                        mime="text/html", key=f"dlh_{mode}", width="stretch",
                        help="Designed report page, opens in any browser – best for sharing")
@@ -495,11 +533,10 @@ render_special_report(mode)
 # ---------------- 2. the findings ----------------
 st.divider()
 st.subheader("🔎 Findings")
-st.caption("What TrendScan collected and classified, also since the last report. Filter by period, area, "
-           "relevance or text.")
+st.caption("What TrendScan collected, also since the last report. Filter by period, area or text.")
 today = date.today()
-f1, f2, f3, f4 = st.columns([2, 2, 2, 3])
-period = f1.selectbox("Period", list(PERIODS), index=0 if mode == "scouting" else 1)
+f1, f2, f4 = st.columns([2, 2, 3])
+period = f1.selectbox("Period", list(PERIODS), index=0)          # default: the last 7 days
 choice_p = PERIODS[period]
 if choice_p == "custom":
     picked = st.date_input("Start and end date", value=(today - timedelta(days=29), today), max_value=today,
@@ -511,9 +548,15 @@ elif choice_p:
     start, end = today - timedelta(days=choice_p - 1), today
 else:
     start, end = date(2000, 1, 1), today
-areas = f2.multiselect("Technology area", list(AREAS), format_func=AREAS.get)
-relevance = f3.multiselect("Relevance hoch/mittel", ["Finanzmärkte", "Zentralbanken"])
+areas = f2.multiselect("Sektoren", list(AREAS), format_func=AREAS.get)
 query = f4.text_input("Search title / text")
+# Only what TrendScan really collected: no period reaches back before the first collection. Older
+# findings are just what the feeds still listed that day (user decision 2026-11-25).
+if first := store.first_collection():
+    began = datetime.fromisoformat(first).astimezone().date()
+    if start < began:
+        start = began
+        st.caption(f"📅 {start:%d.%m.%Y} – {end:%d.%m.%Y} (TrendScan started collecting on {began:%d.%m.%Y})")
 
 rows = [r for r in store.radar_inbox() if belongs_to(r, mode, sources_by_id)]
 shown = []
@@ -523,62 +566,92 @@ for r in rows:
         continue
     if areas and not set(f.get("areas", [])) & set(areas):
         continue
-    if relevance and not (("Finanzmärkte" in relevance and f.get("relevance_financial_markets") in ("hoch", "mittel"))
-                          or ("Zentralbanken" in relevance and f.get("relevance_central_banks") in ("hoch", "mittel"))):
-        continue
     if query and query.lower() not in f"{r['title']} {r['summary'] or ''} {f.get('what_is_new', '')}".lower():
         continue
     shown.append(r)
-relevant = strongest_first([r for r in shown if relation(r) not in (None, "none")])
-signals = [r for r in relevant if relation(r) in SIGNALS]
+# Relevant findings, newest first. Every card shows the evidence first and Gemini's classification below
+# it as a marked hint (user decision 2026-11-25).
+relevant = newest_first([r for r in shown if relation(r) not in (None, "none")])
+waiting = sum(1 for r in shown if relation(r) is None)
+MIN_SOURCES = 2          # a connection is shown only with evidence from at least two different publishers
+
+
+def connections(items: list[dict]) -> list[tuple[str, list[dict], int]]:
+    """Radar trends with findings from at least MIN_SOURCES different publishers: (trend, findings, sources)."""
+    by_trend: dict[str, list[dict]] = {}
+    for r in items:
+        for t in r["radar"]["trend_ids"]:
+            if t in trend_names:
+                by_trend.setdefault(t, []).append(r)
+    out = []
+    for t, rs in by_trend.items():
+        n = len({publisher(r).strip().lower() for r in rs})
+        if n >= MIN_SOURCES:
+            out.append((t, rs, n))
+    return sorted(out, key=lambda x: (x[2], len(x[1])), reverse=True)
+
+
+def render_recent() -> None:
+    st.caption(f"The relevant findings ({period.lower()}), newest first. Each card: source, date and what it is "
+               "about, with a link to the original; below, marked 🤖, Gemini's classification – a hint, the "
+               "assessment is the team's. Not shown here: items Gemini rated not relevant (events, macro news, deals) – see All."
+               + (f" ⏳ {waiting} more are waiting for Gemini and appear here once checked." if waiting else ""))
+    render_list(relevant, "No relevant findings in this period.")
+
+
+# Short labels for the filter in All, with the same symbols as on the cards
+SHOW = {"new_trend": "🌱 Neues Signal", "subtrend": "🌿 Teiltrend", "supertrend": "🌳 Obertrend",
+        "related": "🔗 Bezug", "existing": "📊 Entwicklung", "none": "⚪ nicht relevant", "waiting": "⏳ wartet"}
 
 
 def render_all(key: str) -> None:
-    labels = {**RELATIONS, "waiting": "⏳ waiting"}
-    keep = st.multiselect("Show", list(labels), default=list(labels), format_func=labels.get, key=f"all_{key}")
+    st.caption("Everything collected in the period, newest first – also items rated not relevant and items not "
+               "classified yet.")
+    count = {k: sum(1 for r in shown if (relation(r) or "waiting") == k) for k in SHOW}
+    keep = st.pills("Show", list(SHOW), selection_mode="multi", default=list(SHOW), key=f"all_{key}",
+                    format_func=lambda k: f"{SHOW[k]} ({count[k]})",
+                    help="Click to switch a group on or off. Same symbols as on the cards.")
+    if not keep:
+        st.caption("Nothing selected – click a button above to show that group.")
+        return
     wanted_rel = {None if k == "waiting" else k for k in keep}
-    render_list(strongest_first([r for r in shown if relation(r) in wanted_rel]), "Nothing matches the filters.")
+    render_list(newest_first([r for r in shown if relation(r) in wanted_rel]), "Nothing in the selected groups.")
 
 
+def render_by_trend() -> None:
+    links = connections(relevant)
+    st.caption(f"The relevant findings grouped by the radar trend Gemini assigned – only trends with findings "
+               f"from at least {MIN_SOURCES} different publishers in the period. Check the links: several outlets "
+               "may report on the same announcement. New patterns outside the radar are not detected "
+               "automatically; that is the team's assessment.")
+    if not links:
+        st.caption("No radar trend with findings from several publishers in this period.")
+    for t, rs, n in links:
+        with st.expander(f"{trend_label(t, trend_names)} — {len(rs)} findings from {n} publishers"):
+            render_list(rs, "")
+
+
+def render_by_source() -> None:
+    st.caption("The relevant findings, grouped by source of the portfolio.")
+    groups: dict[str, list[dict]] = {}
+    def no_key(r):
+        no = str(sources_by_id.get(r["source_id"], {}).get("list_no", ""))
+        return (0, int(no)) if no.isdigit() else (1, 0)
+    for r in sorted(relevant, key=no_key):
+        s_ = sources_by_id.get(r["source_id"], {})
+        groups.setdefault(f"{s_.get('list_no', '–')} · {s_.get('name', r['source_name'])}", []).append(r)
+    if not groups:
+        st.caption("No relevant new publications in this period.")
+    for name, items in groups.items():
+        with st.expander(f"{name} — {len(items)}"):
+            render_list(items, "")
+
+
+views = {f"🗞 Recent findings ({len(relevant)})": render_recent,
+         f"🗂 All ({len(shown)})": lambda: render_all(mode)}
 if mode == "scanning":
-    tabs = st.tabs([f"📚 New publications ({len(relevant)})", f"🌱 Possible trend signals ({len(signals)})",
-                    f"🗂 All ({len(shown)})"])
-    with tabs[0]:
-        st.caption("Relevant new publications, grouped by source; 🔁 marks new versions and updates.")
-        groups: dict[str, list[dict]] = {}
-        def no_key(r):
-            no = str(sources_by_id.get(r["source_id"], {}).get("list_no", ""))
-            return (0, int(no)) if no.isdigit() else (1, 0)
-        for r in sorted(relevant, key=no_key):
-            s_ = sources_by_id.get(r["source_id"], {})
-            groups.setdefault(f"{s_.get('list_no', '–')} · {s_.get('name', r['source_name'])}", []).append(r)
-        if not groups:
-            st.caption("No relevant new publications in this period.")
-        for name, items in groups.items():
-            with st.expander(f"{name} — {len(items)}"):
-                render_list(items, "")
-    with tabs[1]:
-        st.caption("Only really new topics without relation to existing radar trends (🌱). Sub-trends (🌿) and super-trends (🌳) "
-                   "are under All. "
-                   "Whether it belongs on the radar is the team's decision.")
-        render_list(signals, "No new trend signals in this period.")
-    with tabs[2]:
-        render_all("scanning")
-else:
-    tabs = st.tabs([f"🌱 Possible trend signals ({len(signals)})", "🧭 By area", f"🗂 All ({len(shown)})"])
-    with tabs[0]:
-        st.caption("Only really new topics without relation to existing radar trends (🌱); sub-trends (🌿) and super-trends (🌳) "
-                   "are under All; "
-                   "most novel first. Whether it belongs on the radar is the team's decision.")
-        render_list(signals, "No trend candidates in this period.")
-    with tabs[1]:
-        for key, name in AREAS.items():
-            items = [r for r in relevant if key in r["radar"]["areas"]]
-            with st.expander(f"{name} — {len(items)}"):
-                render_list(items, "Nothing in this area.")
-        other = [r for r in relevant if not r["radar"]["areas"]]
-        if other:
-            with st.expander(f"Other areas — {len(other)}"):
-                render_list(other, "")
-    with tabs[2]:
-        render_all("scouting")
+    views["📚 By source"] = render_by_source
+views[f"🔗 By radar trend ({len(connections(relevant))})"] = render_by_trend
+for t, view in zip(st.tabs(list(views)), views.values()):
+    with t:
+        view()
