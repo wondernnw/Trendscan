@@ -404,4 +404,4 @@ def test_findings_start_with_the_first_collection_so_longer_periods_show_the_sam
         assert f"(TrendScan started collecting on {began:%d.%m.%Y})" in captions(at)
     assert len(set(counts.values())) == 1 and counts["All"] == "🗂 All (3)"   # the same findings each time
     period().set_value("Last 7 days").run()
-    assert "started collecting" not in captions(at)                       # 7 days begin after the start
+    assert "(TrendScan started collecting on" not in captions(at)         # 7 days begin after the start

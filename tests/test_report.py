@@ -385,9 +385,37 @@ def test_missed_reports_are_due_at_login(env):
     dec3 = datetime(2026, 12, 3, 8, 0).astimezone()
     due, why = report_due(settings, "scanning", dec3, monthly)
     assert due and "01.12.2026" in why
-    (settings.reports_dir / "Quellenscanning_2026-11-30.md").write_text("x")
+    (settings.reports_dir / "Quellenscanning_2026-11-30.md").write_text("x")     # an older report is not enough
+    assert report_due(settings, "scanning", dec3, monthly)[0]
+    (settings.reports_dir / "Quellenscanning_2026-12-01.md").write_text("x")     # Stichtag = day it was written
     assert not report_due(settings, "scanning", dec3, monthly)[0]
     assert not report_due(settings, "scanning", dec3, None)[0] or True      # no schedule: handled by status()
+
+
+def test_a_report_runs_from_the_day_after_the_last_report_up_to_today(env):
+    from trendscan.report import period_problem, report_period
+    settings, store = env
+    today = date(2026, 12, 1)
+    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 1), today)    # nothing collected yet
+    first = datetime(2026, 11, 21, 9, 0).astimezone()
+    record_collection(store, first)
+    with store._conn() as c:
+        c.execute("UPDATE scan_runs SET started_at=?", (first.astimezone(timezone.utc).isoformat(),))
+    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 21), today)  # from the start
+    settings.reports_dir.mkdir(parents=True)
+    (settings.reports_dir / "Quellenscanning_2026-10-31.md").write_text("x")      # before collecting: no gap
+    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 21), today)
+    (settings.reports_dir / "Quellenscanning_2026-11-25.md").write_text("x")
+    (settings.reports_dir / "Trend_Scouting_2026-11-28.md").write_text("x")       # other function: ignored
+    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 26), today)
+    (settings.reports_dir / "Quellenscanning_2026-12-01.md").write_text("x")      # today's: written again
+    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 26), today)
+    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 29), today)
+    assert "erst seit 21.11.2026" in period_problem(store, date(2026, 10, 1), date(2026, 10, 31))
+    assert period_problem(store, date(2026, 11, 1), date(2026, 11, 30)) == ""     # starts at 21.11 in the report
+    with pytest.raises(ValueError, match="erst seit"):
+        run_function(settings, store, "scanning", "manual", start=date(2026, 10, 1), end=date(2026, 10, 31),
+                     send=False, analyzer=Writer(), collect="never")
 
 
 def test_report_run_skips_collection_after_a_recent_one(env, monkeypatch):

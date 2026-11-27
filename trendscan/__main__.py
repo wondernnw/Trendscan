@@ -174,6 +174,9 @@ def cmd_function(args) -> int:
     except ScanBusy:
         log.warning("Another scan is already running. Try again later.")
         return EXIT_BUSY
+    except ValueError as exc:                     # period before the start of collecting
+        log.error("%s: %s", args.command, exc)
+        return EXIT_ERROR
     except Exception:
         log.exception("%s failed", args.command)
         return EXIT_ERROR
@@ -267,15 +270,20 @@ def cmd_schedule(args) -> int:
 
 def cmd_report(args) -> int:
     """Write the report of a function from what was already collected (no new collection)."""
-    from .report import build_report, default_period, email_report, save_report
+    from .report import build_report, email_report, period_problem, report_period, save_report
     settings = load_settings()
     try:
         start, end = _period(args)
     except ValueError as exc:
         print(f"Error: {exc} (dates look like 2026-11-30)")
         return EXIT_ERROR
-    d_start, d_end = default_period(args.mode)
-    report = build_report(settings, Store(settings.db_path), args.mode, start or d_start, end or d_end)
+    store = Store(settings.db_path)
+    d_start, d_end = report_period(settings, store, args.mode)
+    start, end = start or d_start, end or d_end
+    if problem := period_problem(store, start, end):
+        print(f"Error: {problem}")
+        return EXIT_ERROR
+    report = build_report(settings, store, args.mode, start, end)
     md_path, csv_path = save_report(report, settings.reports_dir)
     c = report.counts
     print(f"{report.start:%d.%m.%Y} – {report.end:%d.%m.%Y}: {c['relevant']} relevant of {c['rows']} findings, "

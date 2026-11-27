@@ -23,9 +23,9 @@ from trendscan.config import load_settings, load_trends, load_web_search
 from trendscan.radar import AREAS, MODE_NAMES, RadarReport, belongs_to, trend_label
 from trendscan.html_report import report_html
 from trendscan.publish import SECTION, publication_section
-from trendscan.report import (FILE_PREFIX, PREFIXES, classification_rows, default_period, delete_report, evidence_rows,
-                              finding_date, in_period, list_reports, load_sources_all, needs_collection, search_reports,
-                              wants_self_check)
+from trendscan.report import (FILE_PREFIX, PREFIXES, classification_rows, collection_start, default_period, delete_report,
+                              evidence_rows, finding_date, in_period, list_reports, load_sources_all, needs_collection,
+                              report_period, search_reports, wants_self_check)
 from trendscan.runs import ScanBusy, report_from_dict, run_function
 from trendscan.storage import Store
 
@@ -175,13 +175,15 @@ def stichtag(p: Path) -> date:
 def render_special_report(mode: str) -> None:
     """For the exception: a report for a special period (the regular ones come on schedule)."""
     today_ = date.today()
-    d_start, d_end = default_period(mode, today_)
+    d_start, d_end = report_period(settings, store, mode, today_)
+    began = collection_start(store)
     with st.expander("Create a report for a special period"):
         st.caption("Regular reports are created and emailed on schedule. Use this for a special period, "
-                   "or to repeat a report that failed.")
+                   "or to repeat a report that failed. Suggested: from the day after the last report up to today"
+                   + (f"; no period before {began:%d.%m.%Y}, when TrendScan started collecting." if began else "."))
         c1, c2 = st.columns(2)
-        picked = c1.date_input("Period (end date = Stichtag)", value=(d_start, d_end), max_value=today_,
-                               format="DD.MM.YYYY", key=f"period_{mode}")
+        picked = c1.date_input("Period (end date = Stichtag)", value=(d_start, d_end), min_value=began,
+                               max_value=today_, format="DD.MM.YYYY", key=f"period_{mode}")
         r_start, r_end = (picked[0], picked[1]) if len(picked) == 2 else (picked[0], picked[0])
         needed, why = needs_collection(store, mode, r_end)
         c2.caption(("Collects first (" if needed else "No new collection needed (") + why + "). "

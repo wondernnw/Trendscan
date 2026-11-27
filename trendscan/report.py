@@ -58,6 +58,50 @@ def default_period(mode: str, today: date | None = None) -> tuple[date, date]:
     return today - timedelta(days=6), today
 
 
+def collection_start(store: Store) -> date | None:
+    """The day TrendScan started collecting; no report period may lie before it."""
+    first = store.first_collection()
+    return datetime.fromisoformat(first).astimezone().date() if first else None
+
+
+def report_period(settings: Settings, store: Store, mode: str, today: date | None = None) -> tuple[date, date]:
+    """Period of a report that nobody defined (user decision 2026-11-26): from the day after the Stichtag
+    of the last report of this function up to today, so reports follow each other without gap or overlap.
+    No earlier report: from the start of collecting. Never before the start of collecting. A report with
+    Stichtag today does not count, so writing today's report again keeps its period."""
+    today = today or date.today()
+    began = collection_start(store)
+    stichtage = [stichtag_of(p) for p in list_reports(settings.reports_dir) if p.name.startswith(PREFIXES[mode])]
+    before = [s for s in stichtage if s and s < today]
+    if before:
+        start = max(before) + timedelta(days=1)
+    elif began:
+        start = began
+    else:
+        start = default_period(mode, today)[0]
+    if began and start < began:
+        start = began
+    return min(start, today), today
+
+
+def period_problem(store: Store, start: date, end: date) -> str:
+    """Why a user-defined period cannot be reported on ('' if it can)."""
+    if start > end:
+        return "Der Beginn liegt nach dem Ende."
+    began = collection_start(store)
+    if began and end < began:
+        return (f"TrendScan sammelt erst seit {began:%d.%m.%Y}; für einen Zeitraum davor gibt es keine "
+                "gesammelten Daten.")
+    return ""
+
+
+def stichtag_of(p: Path) -> date | None:
+    try:
+        return date.fromisoformat(p.stem.rsplit("_", 1)[-1])
+    except ValueError:
+        return None
+
+
 COLLECT_MAX_AGE_H = 6          # before a report for a period ending today: collect if the last one is older
 
 
@@ -112,8 +156,8 @@ def last_due(job: str, sched: dict, now: datetime) -> datetime | None:
 
 def report_due(settings: Settings, mode: str, now: datetime | None = None, sched: dict | None = None) -> tuple[bool, str]:
     """Is the last scheduled report of this function missing? (catch-up after the Mac was off)
-    Scouting: a Trend_Scouting report with a Stichtag on or after the last scheduled day.
-    Scanning: the Quellenscanning report for the month before the last scheduled day."""
+    Both: a report of this function with a Stichtag on or after the last scheduled day (the period of a
+    report ends on the day it is written)."""
     from . import schedule
     now = now or datetime.now().astimezone()
     sched = sched or schedule.status(mode)
@@ -124,12 +168,8 @@ def report_due(settings: Settings, mode: str, now: datetime | None = None, sched
         return False, "not due yet"
     if sched.get("installed") and when < datetime.fromisoformat(sched["installed"]):
         return False, f"last scheduled time {when:%d.%m.%Y %H:%M} was before the job was set up"
-    stichtage = [date.fromisoformat(p.stem.rsplit("_", 1)[-1]) for p in list_reports(settings.reports_dir)
-                 if p.name.startswith(PREFIXES[mode])]
-    if mode == "scouting":
-        done = any(s >= when.date() for s in stichtage)
-    else:
-        done = (when.date().replace(day=1) - timedelta(days=1)) in stichtage
+    stichtage = [stichtag_of(p) for p in list_reports(settings.reports_dir) if p.name.startswith(PREFIXES[mode])]
+    done = any(s and s >= when.date() for s in stichtage)
     return (not done), f"scheduled {when:%d.%m.%Y %H:%M}: " + ("report exists" if done else "report missing")
 
 
@@ -953,8 +993,7 @@ def build_report(settings: Settings, store: Store, mode: str, start: date, end: 
     # Only what TrendScan really collected: the period never starts before the first collection. Older
     # findings are just what the feeds still listed that day (user decision 2026-11-25).
     since = None
-    if first := store.first_collection():
-        began = datetime.fromisoformat(first).astimezone().date()
+    if began := collection_start(store):
         if start < began <= end:
             start, since = began, began
     sel = select(store, settings, mode, start, end)
