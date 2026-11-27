@@ -175,8 +175,8 @@ def _email_inline_styles(fragment: str, accent: str, soft: str) -> str:
                             f'<a target="_blank" rel="noopener" style="color:{accent};text-decoration:none" href=')
 
 
-def email_html(mode: str, start: date, end: date, counts: dict, markdown_text: str, attachment: str,
-               csv_name: str, problem: str = "", app_url: str | None = None, pdf_name: str | None = None) -> str:
+def email_html(mode: str, start: date, end: date, counts: dict, markdown_text: str, attachment: str | None,
+               csv_name: str | None, problem: str = "", app_url: str | None = None, pdf_name: str | None = None) -> str:
     """The report email: header, key figures, the overview with clickable sources, how to open the report."""
     a, s, _ = ACCENT.get(mode, ACCENT["scanning"])
     title, _, _ = _split_header(markdown_text)
@@ -197,8 +197,20 @@ def email_html(mode: str, start: date, end: date, counts: dict, markdown_text: s
     button = (f'<p style="margin:0 0 16px"><a href="{html.escape(app_url, quote=True)}" style="display:inline-block;'
               f'background:{a};color:#ffffff;padding:9px 16px;border-radius:8px;text-decoration:none;'
               'font-weight:600">TrendScan öffnen</a></p>') if app_url else ""
-    pdf_line = (f"Zum Lesen – auch in der Vorschau jedes Mailprogramms: Anhang <b>{html.escape(pdf_name)}</b>.<br>"
-                if pdf_name else "")
+    lines = []
+    if pdf_name:
+        lines.append(f"Zum Lesen – auch in der Vorschau jedes Mailprogramms: Anhang <b>{html.escape(pdf_name)}</b>.")
+    if attachment:
+        lines.append(f"Anhang <b>{html.escape(attachment)}</b>: öffnet sich per Doppelklick im Browser, mit allen "
+                     "Funden, Trendsignalen, Empfehlungen, klickbaren Quellen und aufklappbaren Abschnitten. In "
+                     "Web-Mail wie Gmail zeigt die Vorschau nur den Quelltext: dort den Anhang zuerst herunterladen "
+                     "und dann öffnen.")
+    if csv_name:
+        lines.append(f"Alle Funde für Excel: <b>{html.escape(csv_name)}</b>.")
+    if not (pdf_name or attachment):
+        lines.append("Der vollständige Bericht konnte nicht als PDF angehängt werden (kein Chrome/Edge gefunden). "
+                     "Er liegt in TrendScan im Bereich „Report“ und im Berichtsordner.")
+    how_to_open = "<br>\n".join(lines)
     return f"""<!doctype html><html lang="de"><head><meta charset="utf-8"></head>
 <body style="margin:0;padding:0;background:#f4f6f9">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f6f9"><tr><td align="center" style="padding:24px 12px">
@@ -219,10 +231,7 @@ def email_html(mode: str, start: date, end: date, counts: dict, markdown_text: s
 <tr><td style="padding:4px 28px 22px">
 <div style="border:1px solid #e2e7ee;border-radius:10px;padding:14px 16px;font-size:14px;line-height:1.55">
 <div style="font-weight:600;margin-bottom:4px">Vollständigen Bericht öffnen</div>
-{pdf_line}Anhang <b>{html.escape(attachment)}</b>: öffnet sich per Doppelklick im Browser, mit allen Funden,
-Trendsignalen, Empfehlungen, klickbaren Quellen und aufklappbaren Abschnitten. In Web-Mail wie Gmail
-zeigt die Vorschau nur den Quelltext: dort den Anhang zuerst herunterladen und dann öffnen.<br>
-Alle Funde für Excel: <b>{html.escape(csv_name)}</b>.
+{how_to_open}
 </div>
 {button}
 </td></tr>

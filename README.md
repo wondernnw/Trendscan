@@ -332,6 +332,10 @@ as **HTML** (folded sections, opens in the browser by double-click; web mail lik
 attachments as source text in its preview, so download it first) and the finding list as **CSV**.
 The PDF is printed locally by an installed Chrome, Edge or Chromium (headless, about 5 seconds;
 `TRENDSCAN_BROWSER` sets the path). Without such a browser the email goes out without the PDF.
+`TRENDSCAN_EMAIL_ATTACH` chooses the attachments (default `pdf,html,csv`). **For recipients at the bank
+set `TRENDSCAN_EMAIL_ATTACH=pdf`:** its mail filter drops external emails with HTML or CSV attachments
+without notice (tested 27.11.2026); PDF gets through. The finding list stays in the app and the
+report folder.
 
 Feed and Gemini text is HTML-escaped in the email, and only http(s) links are kept.
 

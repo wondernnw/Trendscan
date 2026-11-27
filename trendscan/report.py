@@ -1133,6 +1133,10 @@ def _snippet(line: str, q: str, width: int = 90) -> str:
     return ("…" if start else "") + text[start:start + width].strip() + ("…" if start + width < len(text) else "")
 
 
+MISSING_REPORT = ("Der vollständige Bericht konnte nicht als PDF angehängt werden (kein Chrome/Edge gefunden). "
+                  "Er liegt in TrendScan im Bereich „Report“ und im Berichtsordner.")
+
+
 def email_report(settings: Settings, report: Report, when: datetime | None = None, smtp_factory=None,
                  to_pdf: Callable[[str], bytes | None] | None = None) -> str:
     """Send (smtp mode) or save (test mode) the report email: a designed overview in the body, the report
@@ -1163,22 +1167,31 @@ def email_report(settings: Settings, report: Report, when: datetime | None = Non
                  "Bericht später neu erstellen.", ""]
     if app_url:
         body += [f"TrendScan öffnen: {app_url}", ""]
+    attach = settings.email_attach               # bank mail filters only let PDF through (TRENDSCAN_EMAIL_ATTACH)
     page = report_html(report.markdown, report.mode)
-    pdf = to_pdf(page) if to_pdf else None
+    pdf = to_pdf(page) if "pdf" in attach else None
     pdf_name = f"{report.filename}.pdf" if pdf else None
+    html_name = html_name if "html" in attach else None
+    csv_name = csv_name if "csv" in attach else None
     if pdf_name:
         body += [f"Zum Lesen (auch in der Vorschau jedes Mailprogramms): Anhang {pdf_name}."]
-    body += [f"Vollständiger Bericht mit aufklappbaren Abschnitten: Anhang {html_name} doppelklicken (öffnet sich "
-             "im Browser). In Web-Mail wie Gmail zeigt die Vorschau nur den Quelltext: zuerst herunterladen.",
-             f"Alle Funde für Excel: {csv_name}.",
-             "KI-gestützt erstellt (Gemini); Aussagen vor Weiterverwendung an der Quelle prüfen."]
+    if html_name:
+        body += [f"Vollständiger Bericht mit aufklappbaren Abschnitten: Anhang {html_name} doppelklicken (öffnet "
+                 "sich im Browser). In Web-Mail wie Gmail zeigt die Vorschau nur den Quelltext: zuerst herunterladen."]
+    if csv_name:
+        body += [f"Alle Funde für Excel: {csv_name}."]
+    if not (pdf_name or html_name):
+        body += [MISSING_REPORT]
+    body += ["KI-gestützt erstellt (Gemini); Aussagen vor Weiterverwendung an der Quelle prüfen."]
     msg.set_content("\n".join(body))
     msg.add_alternative(email_html(report.mode, report.start, report.end, c, report.markdown, html_name, csv_name,
                                    report.synthesis_problem, app_url, pdf_name), subtype="html")
     if pdf:
         msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=pdf_name)
-    msg.add_attachment(page, subtype="html", charset="utf-8", filename=html_name)
-    msg.add_attachment(report.csv.encode("utf-8-sig"), maintype="text", subtype="csv", filename=csv_name)
+    if html_name:
+        msg.add_attachment(page, subtype="html", charset="utf-8", filename=html_name)
+    if csv_name:
+        msg.add_attachment(report.csv.encode("utf-8-sig"), maintype="text", subtype="csv", filename=csv_name)
     return deliver(msg, settings, when, smtp_factory or smtplib.SMTP)
 
 

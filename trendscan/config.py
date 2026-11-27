@@ -54,6 +54,9 @@ class Settings:
     # "smtp" sends it through the mail server below.
     email_mode: str = "test"
     email_to: tuple[str, ...] = ()
+    # Attachments of the report email. Bank mail filters let only PDF through from outside
+    # (tested 2026-11-27): there set TRENDSCAN_EMAIL_ATTACH=pdf.
+    email_attach: tuple[str, ...] = ("pdf", "html", "csv")
     email_from: str = "TrendScan <trendscan@localhost>"
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -68,6 +71,19 @@ class Settings:
     @property
     def gemini_configured(self) -> bool:
         return bool(self.gemini_api_key)
+
+
+ATTACHMENTS = ("pdf", "html", "csv")
+
+
+def attachments(value: str) -> tuple[str, ...]:
+    """'pdf, csv' -> ('pdf', 'csv'); empty -> all three. Unknown kinds are an error, not silently ignored."""
+    kinds = [k.strip().lower() for k in value.split(",") if k.strip()]
+    if not kinds:
+        return Settings.email_attach
+    if wrong := [k for k in kinds if k not in ATTACHMENTS]:
+        raise ValueError(f"TRENDSCAN_EMAIL_ATTACH: unknown {', '.join(wrong)} (use pdf, html, csv)")
+    return tuple(k for k in ATTACHMENTS if k in kinds)
 
 
 def load_settings() -> Settings:
@@ -93,6 +109,7 @@ def load_settings() -> Settings:
         email_mode=env.get("TRENDSCAN_EMAIL_MODE", Settings.email_mode).strip().lower(),
         email_to=tuple(a.strip() for a in env.get("TRENDSCAN_EMAIL_TO", "").split(",") if a.strip()),
         email_from=env.get("TRENDSCAN_EMAIL_FROM", Settings.email_from),
+        email_attach=attachments(env.get("TRENDSCAN_EMAIL_ATTACH", "")),
         smtp_host=env.get("TRENDSCAN_SMTP_HOST") or None,
         smtp_port=int(env.get("TRENDSCAN_SMTP_PORT", Settings.smtp_port)),
         smtp_user=env.get("TRENDSCAN_SMTP_USER") or None,

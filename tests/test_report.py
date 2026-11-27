@@ -296,6 +296,28 @@ def test_the_email_also_attaches_a_pdf_that_every_mail_preview_shows(data):
     assert ".pdf" not in msg.get_body(("html",)).get_content()
 
 
+def test_for_bank_mail_filters_only_the_pdf_is_attached(data):
+    from trendscan.config import attachments
+    settings, store = data
+    rep = scanning(settings, store)
+    bank = replace(settings, email_attach=("pdf",))
+    location = email_report(bank, rep, when=NOW, to_pdf=lambda page: b"%PDF-1.7 test")
+    msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
+    assert [a.get_filename() for a in msg.iter_attachments()] == ["Quellenscanning_2026-11-30.pdf"]
+    plain, body = msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()
+    assert ".html" not in plain and ".csv" not in plain and "Quellenscanning_2026-11-30.html" not in body
+    assert "Fundliste" not in body and "<b>Quellenscanning_2026-11-30.pdf</b>" in body
+    # no browser: no attachment at all, and the email says where the report is
+    location = email_report(bank, rep, when=NOW, to_pdf=lambda page: None)
+    msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
+    assert list(msg.iter_attachments()) == []
+    assert "im Bereich „Report“" in msg.get_body(("plain",)).get_content()
+    assert "im Bereich „Report“" in msg.get_body(("html",)).get_content()
+    assert attachments("") == ("pdf", "html", "csv") and attachments(" CSV , pdf") == ("pdf", "csv")
+    with pytest.raises(ValueError, match="xlsx"):
+        attachments("pdf,xlsx")
+
+
 def test_pdf_opens_every_folded_section_and_needs_no_browser_to_fail_softly(monkeypatch):
     from trendscan import pdf
     page = '<details><summary>a</summary></details><details class="appendix"><summary>b</summary></details>'
