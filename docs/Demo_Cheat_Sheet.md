@@ -74,7 +74,7 @@
 5. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …) und stehen mit Link im Bericht. Ist eine Quelle auffällig lange still, wird sie ebenfalls genannt.
 
 ### 5. E-Mail, Funde und Verlauf (2 Min.)
-- **E-Mail:** Sie enthält den Kurzüberblick mit drei Kennzahlen. Der vollständige Bericht hängt als **HTML-Seite** an und öffnet sich in jedem Browser, auch ohne TrendScan. Die heruntergeladene .html-Datei zeigen.
+- **E-Mail:** Sie enthält den Kurzüberblick mit drei Kennzahlen. Der vollständige Bericht hängt als **PDF** an (öffnet sich in jeder Mail-Vorschau) und als **HTML-Seite** mit aufklappbaren Abschnitten (öffnet sich per Doppelklick im Browser, auch ohne TrendScan). In Gmail zeigt die Vorschau HTML nur als Quelltext: dort den HTML-Anhang erst herunterladen.
 - **🔎 Findings**: Filter nach Zeitraum (Standard: letzte 7 Tage), Themenfeld und Text.
   - Alle Reiter zeigen dieselbe Karte wie der Quellenscanning-Bericht: oben Quelle, Datum und *Worum es geht*; darunter **🤖 Gemini's classification** mit Sektoren, Bezug zum Trend, Neuheitsgrad (🔥 1–3), Warum interessant, Umsetzungsstand, Quellentyp und Branchen-Relevanz. Die Bewertung macht das Team.
   - **🗞 Recent findings**: die relevanten Funde, neueste zuerst.

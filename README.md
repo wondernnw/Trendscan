@@ -327,6 +327,12 @@ follow in the next digest. No new entries means no digest.
 - `python -m trendscan digest` creates a digest now; `--preview` writes `data/digests/preview.html`
   without remembering anything as reported.
 
+**Report email attachments:** the report as **PDF** (every mail preview shows it, also Gmail and phones),
+as **HTML** (folded sections, opens in the browser by double-click; web mail like Gmail shows HTML
+attachments as source text in its preview, so download it first) and the finding list as **CSV**.
+The PDF is printed locally by an installed Chrome, Edge or Chromium (headless, about 5 seconds;
+`TRENDSCAN_BROWSER` sets the path). Without such a browser the email goes out without the PDF.
+
 Feed and Gemini text is HTML-escaped in the email, and only http(s) links are kept.
 
 Each entry has an **Open in TrendScan** button (and the email one for the whole inbox). It opens

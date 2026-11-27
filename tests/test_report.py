@@ -74,7 +74,7 @@ class Writer(FakeAnalyzer):
                 topics=[topic("Agentic Payments", "new_trend", [], deepen="Wer haftet, wenn der Agent zahlt?"),
                         topic("QC", "existing", ["QC", "XX"]),
                         topic("Quantum Sensing", "subtrend", ["QC", "ZZ"], refs=(1, 99))],
-                buzzwords=[{"term": "AgentPay", "explanation": "Marketingbegriff.", "hype": True, "refs": [1]}])
+                buzzwords=[{"term": "AgentPay", "explanation": "Neuer Begriff.", "refs": [1]}])
         if schema is CoverageCheck:
             return CoverageCheck(missed=[MissedTopic(area="DLT", topic="t", query=q) for q in self.missed])
         return super().generate(prompt, schema)
@@ -150,6 +150,7 @@ def test_scanning_report_follows_the_template(data):
     section = md.split("## 2. Neue relevante Veröffentlichungen")[1]
     assert md.count(legend) == 1 and section.index(legend) < section.index("### Lesenswert")   # once, at the top
     assert "#### [1]" not in rest and "- **Quelle:** Example, 06.11.2026" in rest
+    assert "🔗 [Zur Publikation](https://example.org/" in rest                       # folded: link inside
     assert "Herstellerangabe zum Teilaspekt." in rest and "⚠️ Herstellerangabe" in rest
     assert "🌿 Teiltrend von Quantencomputing (QC)" in rest
     assert "- **Vertiefen:**" not in rest                      # blank hint: no line
@@ -228,7 +229,7 @@ def test_scouting_report_follows_the_template(data):
     for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 6.", "Empfehlung",
                  "Offene Fragen", "**Hypothese:**"):
         assert gone not in md
-    assert "| AgentPay | Marketingbegriff. | ⚠️ ja | [\\[1\\]](https://good.example/w) |" in md
+    assert "| AgentPay | Neuer Begriff. | [\\[1\\]](https://good.example/w) |" in md and "Hype" not in md
     assert "<summary>1 nummerierte Quellen anzeigen</summary>" in md
     assert "1. [Web candidate](https://good.example/w) – Example, 07.11.2026" in md
     main = main_part(md)
@@ -271,6 +272,36 @@ def test_saving_replaces_and_email_attaches_report_and_list(data):
     assert "Kurzüberblick" in body and "Quellenscanning_2026-11-30.html" in body
     assert "TrendScan öffnen" not in body                     # localhost: colleagues could not open it
     assert ">zum Vertiefen</div>" in body and ">mögliche Trendsignale</div>" not in body
+
+
+def test_the_email_also_attaches_a_pdf_that_every_mail_preview_shows(data):
+    settings, store = data
+    rep = scanning(settings, store)
+    printed = []
+    location = email_report(settings, rep, when=NOW, to_pdf=lambda page: printed.append(page) or b"%PDF-1.7 test")
+    msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
+    files = {a.get_filename(): a for a in msg.iter_attachments()}
+    assert list(files) == ["Quellenscanning_2026-11-30.pdf", "Quellenscanning_2026-11-30.html",
+                           "Fundliste_Quellenscanning_2026-11-30.csv"]
+    pdf = files["Quellenscanning_2026-11-30.pdf"]
+    assert pdf.get_content_type() == "application/pdf" and pdf.get_content() == b"%PDF-1.7 test"
+    assert printed[0] == files["Quellenscanning_2026-11-30.html"].get_content()      # the same report
+    plain, body = msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()
+    assert "Anhang Quellenscanning_2026-11-30.pdf" in plain and "zuerst herunterladen" in plain
+    assert "<b>Quellenscanning_2026-11-30.pdf</b>" in body and "zuerst herunterladen" in body
+    # no browser on this computer: no PDF, no PDF hint, the email still goes out
+    location = email_report(settings, rep, when=NOW, to_pdf=lambda page: None)
+    msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
+    assert [a.get_filename() for a in msg.iter_attachments()][0].endswith(".html")
+    assert ".pdf" not in msg.get_body(("html",)).get_content()
+
+
+def test_pdf_opens_every_folded_section_and_needs_no_browser_to_fail_softly(monkeypatch):
+    from trendscan import pdf
+    page = '<details><summary>a</summary></details><details class="appendix"><summary>b</summary></details>'
+    assert pdf.for_print(page).count(" open>") == 2
+    monkeypatch.setattr(pdf, "find_browser", lambda: None)
+    assert real_html_to_pdf("<p>x</p>") is None           # the real converter (conftest stubs pdf.html_to_pdf)
 
 
 def test_app_button_only_for_an_address_colleagues_can_reach():
@@ -327,6 +358,7 @@ def test_watched_publication_counts_by_the_day_it_was_found():
 from datetime import timedelta, timezone  # noqa: E402
 
 from trendscan.report import last_due, needs_collection, report_due, wants_self_check  # noqa: E402
+from trendscan.pdf import html_to_pdf as real_html_to_pdf  # noqa: E402  (imported before conftest stubs it)
 
 
 def record_collection(store, finished: datetime, modes=("scanning", "scouting"), queries_only=False):

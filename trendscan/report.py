@@ -27,7 +27,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from pydantic import BaseModel, Field
 
@@ -236,7 +236,6 @@ class ScanningSynthesis(BaseModel):
 class Buzzword(BaseModel):
     term: str
     explanation: str
-    hype: bool = Field(description="True for marketing or hype terms.")
     refs: list[int]
 
 
@@ -371,7 +370,7 @@ to know: which new relevant publications are there, why can they be interesting,
   maturity with concrete evidence; relevance for financial markets and for central banks (hoch/mittel/
   gering/unklar); deepen: only where a deeper look is really worth it, one concrete question, else empty.
   Never state that something IS a new trend: the team decides that.
-- buzzwords: relevant new terms with a short explanation; mark marketing and hype terms (hype=true).""")
+- buzzwords: relevant new terms with a short, factual explanation.""")
     return f"""You write for the Technology Trend & Innovation Management team of a central bank.
 Period: {sel.start:%d.%m.%Y} to {sel.end:%d.%m.%Y}. Focus areas: Data & AI, Digital Transformation,
 Finanztechnologien, Distributed Ledger Technology (DLT), Cybersecurity.
@@ -532,6 +531,12 @@ def _rows(*pairs) -> list[str]:
 def _title(r: dict) -> str:
     url = _url(r["url"])
     return f"[{_md(r['title'])}]({url})" if url else _md(r["title"])
+
+
+def _link_line(r: dict) -> list[str]:
+    """For a folded card, whose title line is not a link: the link to the publication."""
+    url = _url(r["url"])
+    return [f"🔗 [Zur Publikation]({url})", ""] if url else []
 
 
 def _flags(f: dict) -> str:
@@ -786,7 +791,7 @@ def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Se
                 n = sel.refs[r["item_id"]]
                 md += _fold(f"{SIGNAL_MARK.get(r['radar']['relation'], '')}[{n}] {_md(r['title'])} — "
                             f"{_md(r['publisher'] or r['source_name'])}, {_de(finding_date(r))}",
-                            _publication(r, n, names, a.get("why"), a.get("deepen"))[2:])
+                            _link_line(r) + _publication(r, n, names, a.get("why"), a.get("deepen"))[2:])
         else:
             md += cards(others)
 
@@ -903,9 +908,8 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
     k = 4 if publication else 3
     md += [f"## {k}. Neue Buzzwords und Begriffe", ""]
     if syn and syn["buzzwords"]:
-        md += ["| Begriff | Erklärung | Hype/Marketing | Quellen |", "|---|---|---|---|"]
-        md += [f"| {_md(b['term'])} | {_md(b['explanation'])} | {'⚠️ ja' if b['hype'] else 'nein'} | "
-               f"{_cites(b['refs'], sel)} |" for b in syn["buzzwords"]]
+        md += ["| Begriff | Erklärung | Quellen |", "|---|---|---|"]
+        md += [f"| {_md(b['term'])} | {_md(b['explanation'])} | {_cites(b['refs'], sel)} |" for b in syn["buzzwords"]]
     else:
         md.append(_missing(problem) if (n_rel and not syn) else "_Keine neuen Begriffe im Zeitraum._")
     md += [""]
@@ -1129,13 +1133,17 @@ def _snippet(line: str, q: str, width: int = 90) -> str:
     return ("…" if start else "") + text[start:start + width].strip() + ("…" if start + width < len(text) else "")
 
 
-def email_report(settings: Settings, report: Report, when: datetime | None = None, smtp_factory=None) -> str:
+def email_report(settings: Settings, report: Report, when: datetime | None = None, smtp_factory=None,
+                 to_pdf: Callable[[str], bytes | None] | None = None) -> str:
     """Send (smtp mode) or save (test mode) the report email: a designed overview in the body, the report
-    as a designed HTML page and the finding list (.csv) attached. The button "TrendScan öffnen" only
+    as PDF (when a Chrome-like browser can print it; every mail preview shows it) and as a designed HTML
+    page, and the finding list (.csv) attached. The button "TrendScan öffnen" only
     appears for an app address colleagues can reach (not localhost)."""
     import smtplib
     from .digest import deliver
     from .html_report import email_html, report_html, shared_app_url
+    from .pdf import html_to_pdf
+    to_pdf = to_pdf or html_to_pdf
     when = when or datetime.now().astimezone()
     c = report.counts
     app_url = shared_app_url(settings.app_url)
@@ -1155,14 +1163,21 @@ def email_report(settings: Settings, report: Report, when: datetime | None = Non
                  "Bericht später neu erstellen.", ""]
     if app_url:
         body += [f"TrendScan öffnen: {app_url}", ""]
-    body += [f"Vollständiger Bericht: Anhang {html_name} doppelklicken (öffnet sich im Browser).",
+    page = report_html(report.markdown, report.mode)
+    pdf = to_pdf(page) if to_pdf else None
+    pdf_name = f"{report.filename}.pdf" if pdf else None
+    if pdf_name:
+        body += [f"Zum Lesen (auch in der Vorschau jedes Mailprogramms): Anhang {pdf_name}."]
+    body += [f"Vollständiger Bericht mit aufklappbaren Abschnitten: Anhang {html_name} doppelklicken (öffnet sich "
+             "im Browser). In Web-Mail wie Gmail zeigt die Vorschau nur den Quelltext: zuerst herunterladen.",
              f"Alle Funde für Excel: {csv_name}.",
              "KI-gestützt erstellt (Gemini); Aussagen vor Weiterverwendung an der Quelle prüfen."]
     msg.set_content("\n".join(body))
     msg.add_alternative(email_html(report.mode, report.start, report.end, c, report.markdown, html_name, csv_name,
-                                   report.synthesis_problem, app_url), subtype="html")
-    msg.add_attachment(report_html(report.markdown, report.mode), subtype="html", charset="utf-8",
-                       filename=html_name)
+                                   report.synthesis_problem, app_url, pdf_name), subtype="html")
+    if pdf:
+        msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=pdf_name)
+    msg.add_attachment(page, subtype="html", charset="utf-8", filename=html_name)
     msg.add_attachment(report.csv.encode("utf-8-sig"), maintype="text", subtype="csv", filename=csv_name)
     return deliver(msg, settings, when, smtp_factory or smtplib.SMTP)
 
