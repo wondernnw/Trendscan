@@ -5,9 +5,9 @@ Tool of the Technology Trend & Innovation Management team for two functions:
 | | **Quellenscanning** (source scanning) | **Trend Scouting** |
 |---|---|---|
 | Question | Is there anything relevant and new in our selected sources? | Which new technology trends and signals are out there? |
-| Where | The rarely publishing sources of `reference/Quellenportfolio_Tech_Trend_Scouting.md` (32 entries incl. 7 team additions in section 8, e.g. ECB and BIS publications; its column "Funktion" documents the split): reports, radars, journals, institutions; feeds and watched overview pages; 5 sources cannot be read automatically and are listed as "manuell prüfen"; no free web search | The news portals of the source portfolio (MIT TR, IEEE Spectrum, heise, Hacker News, Hugging Face Daily Papers, Finextra, Google Threat Intelligence blog, InfoQ, NIST News), free web search in the five areas (Bing News per area, per radar trend and open queries; only quality sites) |
+| Where | The rarely publishing sources of the team's list `reference/Quellenportfolio.md` (29 sources since 28.11.2026; the split is set in `config/sources.yaml`): reports, radars, journals, institutions, e.g. BIS Innovation Hub, Bank of England FinTech, ECB Working Papers; feeds and watched overview pages; 6 sources cannot be read automatically and are listed as "manuell prüfen"; no free web search | The news portals of the source portfolio (MIT TR, IEEE Spectrum, heise, Hacker News, Hugging Face Daily Papers, Import AI, The Batch, Finextra, Google Threat Intelligence blog, InfoQ), free web search in the five areas (Bing News per area, per radar trend and open queries; only quality sites) |
 | Looks for | New publications, **new versions and substantial updates** of studies, reports and radars | Breakthroughs, research, start-ups, open source, new applications, adoption |
-| Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (each once: first "Lesenswert – Vertiefung empfohlen" with a concrete hint what to deepen, then the others; each with why it is interesting and its radar relation incl. possible trend signals) · **Lesetipp des Monats** (review of 1–2 "Lesenswert" publications written from the full text, text proposal for internal publication) · Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary (starting with the result of the week) · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends) · **Trend News der Woche** (1–3 short news pieces on topics backed by at least two different publishers, text proposal for internal publication) · Buzzwords · Quellenverzeichnis |
+| Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (one list, each once as a folded card, most important first, with why it is interesting and its radar relation incl. possible trend signals) · **Hot Publikationen – Prompts für Perplexity** (every publication with 🔥🔥🔥 gets a finished prompt; the user marks Deep Dive or Lesetipp) · Anhang with the Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary (starting with the result of the week) · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends; 🔥🔥🔥 marks hot topics) · **Hot Topics – Prompts für Perplexity** (every topic with 🔥🔥🔥 gets a finished prompt; the user marks Deep Dive, Trend News or Blogbeitrag) · Buzzwords · Quellenverzeichnis |
 | Schedule | 1st of the month, 12:00 | Fridays 12:00 (with a self-check for missed developments) |
 | Report period | from the day after the last Quellenscanning report up to the day it is written | from the day after the last Trend Scouting report up to the day it is written |
 
@@ -30,8 +30,10 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   new version/update; relevance for financial markets and central banks (hoch/mittel/gering/unklar).
 * **Report layout**: main part for the team, one piece of information per line, citations [n] link to
   the source. Quellenscanning: every relevant publication once with "Warum interessant" and the radar
-  relation; the few worth a deep dive come first, with a concrete "Vertiefen" hint; the others follow as
-  folded cards (title line visible; 🌱 neues Signal, 🌿 Teiltrend, 🌳 Obertrend). Trend Scouting: the same
+  relation, all in one list of folded cards (title line visible; 🌱 neues Signal, 🌿 Teiltrend, 🌳 Obertrend,
+  🔥🔥🔥 hot). The Perplexity prompts are built by TrendScan from the stored findings (no Gemini), only with
+  public sources, facts from them and radar trend names; they are not in the email (user decision
+  2026-11-28). Lesetipp and Trend News were dropped the same day. Trend Scouting: the same
   logic, each topic once as a card (Was ist passiert · Warum wichtig · Bezug zum Trend · Umsetzungsstand ·
   Relevanz · Vertiefen as a concrete question where worth it), grouped as "Mögliche Trendsignale – zur
   Diskussion im Team" (only really new topics, 🌱) and "Entwicklungen in bestehenden Radartrends" (incl.
@@ -55,8 +57,8 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
 * **Split of the source portfolio**: news streams (daily portals, blogs, daily papers) belong to the
   weekly Trend Scouting, rarely publishing sources (reports, radars, journals, institutions) to the
   monthly Quellenscanning; one daily collection serves both. Sources with news and big reports have
-  two entries with the same number: the news in scouting, the reports in scanning (Finextra Research,
-  Google M-Trends, InfoQ Trends Reports, NIST Publications). The scanning report names the news
+  two entries with the same `list_entry`: the news in scouting, the reports in scanning (Finextra Research,
+  Google M-Trends, InfoQ Trends Reports). The scanning report names the news
   portals in its technical appendix, so every entry of the portfolio is accounted for.
 * **Old findings**: findings TrendScan found more than 2 years ago are deleted after each daily
   collection (`TRENDSCAN_KEEP_FINDINGS_DAYS`, default 730; 0 = keep forever). The reports and their
@@ -68,6 +70,11 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   listed separately (folded) and not summarised, new issues/editions appear with the main publications.
 * **Updates of known publications**: watched pages with `track_updates: true` are re-read weekly; a
   substantial change of their text becomes a finding "Aktualisiert: …".
+* **The source list** `reference/Quellenportfolio.md` is the team's file, kept word for word (columns
+  Quelle · Inhalt und Nutzen · Veröffentlichungsrhythmus · Zugang). TrendScan numbers its rows in list
+  order. Each entry of `config/sources.yaml` names its row with `list_entry:` and adds what the list does
+  not have: how to read it, the function (`mode`), `priority: Vertiefung`. To update the list, replace the
+  file; a new row then needs an entry in sources.yaml (tests/test_portfolio.py names what is missing).
 * **Reference files** in `reference/` are read only: trend names and descriptions come straight from
   `Trend_Radar.md` (a description saying the definition is still open is never sent); the scan
   coverage lists every entry of the source list. Technical setup: `config/sources.yaml`

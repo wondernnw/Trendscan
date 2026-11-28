@@ -22,7 +22,7 @@
   - Send by email: aus
 - [ ] Beide Berichte überfliegen und je **ein** starkes Beispiel zum Zeigen auswählen:
   - Trend Scouting: eine Karte mit **Vertiefen**-Frage; falls vorhanden, ein 🌱 Trendsignal.
-  - Quellenscanning: eine Veröffentlichung unter **Lesenswert**.
+  - Quellenscanning: eine **Hot Publikation (🔥🔥🔥)** mit ihrem Perplexity-Prompt (falls vorhanden).
 - [ ] Bei einem Bericht **⬇️ Report (.html)** herunterladen und im Browser öffnen. So sieht der E-Mail-Anhang aus.
 - [ ] Die Suche einmal mit einem Begriff ausprobieren, der sicher im Bericht steht (z. B. *Tokenisierung*).
 - [ ] Andere Fenster schließen, die Seitenleiste offen lassen. **Admin nur öffnen, wenn jemand fragt.**
@@ -45,10 +45,10 @@
 
 - **Statusleiste** oben zeigen: Ist die Sammlung heute gelaufen? Wie viele neue Funde kamen dazu? Wann kommt der nächste Bericht?
 - **ℹ️ How TrendScan works** aufklappen. Vier Schritte: **Sammeln** (täglich 09:00, für beide Funktionen) → **Einordnen** (Gemini) → **Bericht** (per E-Mail) → **Das Team entscheidet**.
-- Quellenliste `Quellenportfolio_Tech_Trend_Scouting.md`: **32 Quellen**; ganz oben die **Übersicht nach Funktion**. Regel: täglich aktualisierte Quellen gehören ins Trend Scouting, seltener erscheinende ins Quellenscanning.
+- Quellenliste `Quellenportfolio.md`: **29 Quellen**, die Liste des Teams wortgleich. Regel: täglich oder wöchentlich aktualisierte Quellen gehören ins Trend Scouting, seltener erscheinende ins Quellenscanning.
 
 ### 3. Trend-Scouting-Bericht (5 Min.) → **📄 Report**
-1. **Executive Summary** und **Auf einen Blick**: relevante Funde, mögliche Trendsignale, Themen zum Vertiefen, Anzahl je Themenfeld.
+1. **Executive Summary** und **Auf einen Blick**: relevante Funde, mögliche Trendsignale, Hot Topics, Themen zum Vertiefen, Anzahl je Themenfeld.
 2. **Trends und Entwicklungen** ← *der Kern*. Jedes Thema steht **genau einmal**, als Karte:
    - *Was ist passiert* (Fakten mit Quellen)
    - *Warum wichtig* (Einschätzung)
@@ -59,19 +59,20 @@
 3. Zwei Gruppen:
    - **Mögliche Trendsignale – zur Diskussion im Team**: nur **🌱 völlig neue Themen**, ohne Bezug zu bestehenden Radartrends. Steht dort „(0)“, war in dieser Woche nichts wirklich Neues dabei. Das ist ein Ergebnis und kein Fehler.
    - **Entwicklungen in bestehenden Radartrends**: was sich in unseren Trends tut, einschließlich **🌿 Teiltrend** (neuer Aspekt eines Radartrends) und **🌳 Obertrend** (verbindet mehrere Radartrends).
-4. **Trend News der Woche**: 1–3 kurze Texte zur internen Veröffentlichung, nur zu Themen mit Funden von mindestens zwei verschiedenen Quellen. Vor dem Veröffentlichen kurz prüfen; Download über **⬇️ Trend News (.md)**.
-5. **Buzzwords**: neue Begriffe; Marketing-Begriffe sind markiert.
+4. **Hot Topics – Prompts für Perplexity**: Jedes Thema mit **🔥🔥🔥** (möglicherweise bedeutende Veränderung) ist ein Hot Topic und in seiner Karte markiert. Hier steht je Hot Topic ein fertiger Prompt: kopieren, Zweck ankreuzen (**Deep Dive, Trend News oder Blogbeitrag**), in Perplexity einfügen. Am saubersten kopiert man in der App (Kopier-Knopf); aus dem PDF geht es auch.
+5. **Buzzwords**: neue Begriffe mit kurzer, sachlicher Erklärung.
 6. Auf eine Quellenangabe **[n]** klicken: Sie öffnet die Originalquelle.
 7. Erwähnen, nicht öffnen: Der **Technische Anhang** am Ende zeigt Methode, Suchprotokoll und Selbstprüfung.
 
 **Selbstprüfung in einem Satz:** Vor dem Bericht fragt TrendScan Gemini, welche wichtigen Entwicklungen der Woche noch fehlen, und sucht gezielt danach.
 
 ### 4. Quellenscanning-Bericht (3 Min.) → *Function* umschalten
-1. **Auf einen Blick**: neue relevante Veröffentlichungen, neue Ausgaben, mögliche Trendsignale, Anzahl mit Vertiefungsempfehlung.
-2. **Lesenswert – Vertiefung empfohlen**: die wenigen Veröffentlichungen, die sich zum genauen Lesen lohnen, jeweils mit einem **konkreten Hinweis, was man vertiefen sollte**.
-3. **Weitere relevante Veröffentlichungen**: alle übrigen, jede genau einmal und **zugeklappt**. Die Titelzeile ist sichtbar, ein Klick öffnet die Karte mit *Worum es geht*, *Warum interessant* und *Bezug zum Trend*.
-4. **Lesetipp des Monats**: Review von 1–2 lesenswerten Publikationen, aus dem Volltext geschrieben (Kernaussagen, Was ist neu, Grenzen). Ist eine PDF nicht lesbar, steht das dort.
-5. **Scanabdeckung**: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: 5 Websites sperren automatische Zugriffe (IMF, WEF, …) und stehen mit Link im Bericht. Ist eine Quelle auffällig lange still, wird sie ebenfalls genannt.
+Der Bericht hat nur drei Teile:
+1. **Kurzüberblick** mit **Auf einen Blick**: neue relevante Veröffentlichungen, neue Ausgaben, mögliche Trendsignale, Anzahl Hot Publikationen.
+2. **Neue relevante Veröffentlichungen**: eine Liste, jede Veröffentlichung genau einmal und **zugeklappt**, die wichtigsten zuerst. Die Titelzeile ist sichtbar, ein Klick öffnet die Karte mit *Worum es geht*, *Warum interessant* und *Bezug zum Trend*. 🔥🔥🔥 markiert die Hot Publikationen.
+3. **Hot Publikationen – Prompts für Perplexity**: Jede Veröffentlichung mit **🔥🔥🔥** bekommt einen fertigen Prompt. Zweck ankreuzen (**Deep Dive oder Lesetipp**) und in Perplexity einfügen; Perplexity liest dann die Publikation selbst.
+
+Die **Scanabdeckung** steht im technischen Anhang: Sind alle Quellen erreichbar? **Bitte manuell prüfen**: Websites, die automatische Zugriffe sperren, stehen dort mit Link. Nicht erreichbare Quellen zeigt zusätzlich ⚠️ in *Auf einen Blick*.
 
 ### 5. E-Mail, Funde und Verlauf (2 Min.)
 - **E-Mail:** Sie enthält den Kurzüberblick mit drei Kennzahlen. Der vollständige Bericht hängt als **PDF** an (öffnet sich in jeder Mail-Vorschau) und als **HTML-Seite** mit aufklappbaren Abschnitten (öffnet sich per Doppelklick im Browser, auch ohne TrendScan). In Gmail zeigt die Vorschau HTML nur als Quelltext: dort den HTML-Anhang erst herunterladen.
@@ -85,7 +86,7 @@
 
 ### 6. Feedback einholen (2 Min.)
 - Sind die Karten verständlich? Fehlt etwas, oder ist etwas zu viel?
-- Sind die Vertiefungsfragen hilfreich?
+- Sind die Vertiefungsfragen und die Perplexity-Prompts hilfreich?
 - Fehlen Quellen, oder können wir welche weglassen?
 - Wer soll die Berichte per E-Mail bekommen?
 

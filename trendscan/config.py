@@ -49,7 +49,7 @@ class Settings:
     profiles_file: Path = CONFIG_DIR / "trend_profiles.yaml"   # evidence pipeline only
     trends_file: Path = CONFIG_DIR / "trends.yaml"            # web search terms per trend id
     trend_radar_file: Path = REFERENCE_DIR / "Trend_Radar.md"
-    source_list_file: Path = REFERENCE_DIR / "Quellenportfolio_Tech_Trend_Scouting.md"
+    source_list_file: Path = REFERENCE_DIR / "Quellenportfolio.md"
     # Email digest. "test" saves each digest to data/digests/ and sends nothing;
     # "smtp" sends it through the mail server below.
     email_mode: str = "test"
@@ -207,10 +207,14 @@ def list_no(value) -> str:
 
 
 def parse_source_list(text: str) -> list[dict]:
-    """Entries of the reference source list. Two formats:
-    - tables "| Nr. | Quelle | Nutzen | Zugang | Veröffentlichung | Priorität | Funktion |" (Quellenportfolio;
-      the column Funktion is optional and only documents the split, config/sources.yaml decides)
+    """Entries of the reference source list. Three formats:
+    - tables "| Quelle | Inhalt und Nutzen | Veröffentlichungsrhythmus | Zugang |" without numbers (the team's
+      Quellenportfolio.md since 2026-11-28): numbered in the order of the list; priority, function and links
+      come from config/sources.yaml (`list_entry:` names the row)
+    - tables "| Nr. | Quelle | Nutzen | Zugang | Veröffentlichung | Priorität | Funktion |" (earlier version)
     - sections "### 01 · Name" followed by "- **URL:** …" and "- **Prüfung:** …" (Scanning_Sources v1.0)."""
+    if entries := _unnumbered_tables(text):
+        return entries
     entries = []
     for line in text.splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
@@ -233,13 +237,50 @@ def parse_source_list(text: str) -> list[dict]:
     return entries
 
 
+def _unnumbered_tables(text: str) -> list[dict]:
+    """Rows of tables whose first column is "Quelle" (no number column), numbered in list order."""
+    entries, cols = [], None
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            cols = None
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if cells and cells[0] == "Quelle":
+            cols = {c.lower(): i for i, c in enumerate(cells)}
+            continue
+        if cols is None or set("".join(cells)) <= set("-: "):
+            continue
+        rhythm = next((cells[i] for c, i in cols.items() if c.startswith("veröffentlichung") and i < len(cells)), "")
+        entries.append({"list_no": str(len(entries) + 1), "name": cells[0], "url": "", "cadence_text": rhythm,
+                        "cadence": cadence_of(rhythm), "priority": "", "function": ""})
+    return entries
+
+
+def same_source(a: str, b: str) -> bool:
+    """Names of the list and of `list_entry:` are compared without case and spacing differences."""
+    norm = lambda x: re.sub(r"\s+", " ", (x or "").replace("–", "-")).strip().lower()
+    return norm(a) == norm(b)
+
+
+def number_sources(sources: list[dict], entries: list[dict]) -> list[dict]:
+    """Give every configured source the number of its row in the source list (`list_entry:` = name of the
+    row). Sources without `list_entry` keep their own `list_no` (team additions, older configurations)."""
+    out = []
+    for s in sources:
+        if name := s.get("list_entry"):
+            match = next((e for e in entries if same_source(e["name"], name)), None)
+            s = {**s, "list_no": match["list_no"] if match else ""}
+        out.append(s)
+    return out
+
+
 def load_source_list(path: Path) -> tuple[str, list[dict]]:
     """(title, entries) of the reference source list; ("", []) if the file is missing."""
     if not path.exists():
         return "", []
     text = path.read_text(encoding="utf-8")
-    version = re.search(r"\*\*Version:\*\*\s*([\w.]+)|^Stand:\s*(.+?)\s*$", text, flags=re.M)
-    label = (version.group(1) or version.group(2)).strip() if version else ""
+    version = re.search(r"\*\*Version:\*\*\s*([\w.]+)|^Stand:\s*(.+?)\s*$|Stand:\s*([\d.]+\d)", text, flags=re.M)
+    label = next(g for g in version.groups() if g).strip() if version else ""
     return f"{path.stem} ({label})" if label else path.stem, parse_source_list(text)
 
 

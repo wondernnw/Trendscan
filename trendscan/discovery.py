@@ -263,13 +263,18 @@ def _year(link: tuple[str, str]) -> int:
     return max(years, default=0)
 
 
+FIRST_CHECK_MAX_AGE_DAYS = 31     # first check of a page: only publications of the last month are new
+
+
 def watch_page(source: dict, seen: set[str], first_check_items: int = 3,
-               timeout: float = 60, sleep=time.sleep) -> tuple[list[Item], list[str]]:
+               timeout: float = 60, sleep=time.sleep, now: datetime | None = None) -> tuple[list[Item], list[str]]:
     """Check one overview page. Returns (items for NEW publications, all matching links).
 
     On the very first check every link is new to TrendScan, but most are old publications.
-    Then only the `first_check_items` newest links (overview pages list the newest first)
-    become findings; the rest are remembered, so that later only genuinely new links count."""
+    Then only the `first_check_items` newest links (overview pages list the newest first) are
+    candidates, and of those only publications of the last FIRST_CHECK_MAX_AGE_DAYS days become
+    findings; a link without a date is not shown to be new (user decision 2026-11-28: a newly added
+    page brought reports from 2025). Every link is remembered, so later each genuinely new link counts."""
     html = _get_page(source["url"], timeout)              # robots.txt + pacing (may raise)
     links = page_links(source["url"], html, source["link_pattern"])
     if source.get("probe"):
@@ -282,6 +287,9 @@ def watch_page(source: dict, seen: set[str], first_check_items: int = 3,
     else:
         new = [(u, t) for u, t in links if u not in seen]      # every genuinely new link, no cap
     items = [watch_item(source, url, text, page_details(url, timeout)) for url, text in new]
+    if not seen:
+        oldest = ((now or datetime.now(timezone.utc)) - timedelta(days=FIRST_CHECK_MAX_AGE_DAYS)).isoformat()
+        items = [i for i in items if i.published and i.published >= oldest]
     return items, [u for u, _ in links]
 
 

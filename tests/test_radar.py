@@ -279,13 +279,27 @@ def test_page_watch_first_check_takes_the_newest_then_every_new_link(monkeypatch
     html = {"page": PAGE}
     monkeypatch.setattr(discovery, "_get_page", lambda url, timeout: html["page"])
     monkeypatch.setattr(discovery, "page_details", lambda url, timeout=60: {"date": "2026-04-07"})
-    items, links = REAL_WATCH_PAGE(SOURCE, seen=set(), first_check_items=2)
+    april = datetime(2026, 4, 20, tzinfo=timezone.utc)
+    items, links = REAL_WATCH_PAGE(SOURCE, seen=set(), first_check_items=2, now=april)
     assert [i.url for i in items] == ["https://hai.example/ai-index/2026-ai-index-report",
                                       "https://hai.example/ai-index/2025-ai-index-report"]
     assert items[0].title == "Read the 2026 AI Index Report" and len(links) == 3
     html["page"] = PAGE + "".join(f'<a href="/ai-index/20{y}-ai-index-report">x</a>' for y in range(30, 45))
     items, _ = REAL_WATCH_PAGE(SOURCE, seen=set(links))
-    assert len(items) == 15                                              # no cap on genuinely new links
+    assert len(items) == 15                                              # no cap, no age limit on new links
+
+
+def test_page_watch_first_check_skips_old_and_undated_publications(monkeypatch):
+    """A newly added page lists old reports: on the first check only those of the last month count."""
+    dates = {"https://hai.example/ai-index/2026-ai-index-report": "2026-11-10",
+             "https://hai.example/ai-index/2025-ai-index-report": "2025-07-10"}
+    monkeypatch.setattr(discovery, "_get_page", lambda url, timeout: PAGE)
+    monkeypatch.setattr(discovery, "page_details", lambda url, timeout=60: {"date": dates.get(url)})
+    now = datetime(2026, 11, 28, tzinfo=timezone.utc)
+    items, links = REAL_WATCH_PAGE(SOURCE, seen=set(), first_check_items=3, now=now)
+    assert [i.url for i in items] == ["https://hai.example/ai-index/2026-ai-index-report"]   # 2025 + undated: no
+    assert len(links) == 3                                               # all remembered, none comes back later
+    assert REAL_WATCH_PAGE(SOURCE, seen=set(links), now=now)[0] == []
 
 
 def test_edition_probe_ignores_placeholder_pages(monkeypatch):
@@ -412,3 +426,34 @@ def test_keep_terms_undoes_german_translations_of_technical_terms():
     out = keep_terms(data)
     assert out["text"] == "Das berührt die Decision Intelligence und World Models."
     assert out["trend_ids"] == ["DI"] and out["n"] == 2
+
+
+def test_english_texts_are_translated_and_kept_when_translation_fails():
+    """Safety net 2: Gemini sometimes copies the English sentence of the source."""
+    from trendscan.radar import Translation, Translations, english_fields, looks_english, to_german
+    assert looks_english("The Bank of England published the final report of its DLT Innovation Challenge.")
+    assert not looks_english("Laut BIS überwacht das Projekt mit Decision Intelligence and Digital Twins die Risiken.")
+    assert not looks_english("Neu.")
+
+    class Translator:
+        def __init__(self, fail=None):
+            self.prompts, self.fail = [], fail
+
+        def generate(self, prompt, schema):
+            self.prompts.append(prompt)
+            if self.fail:
+                raise self.fail
+            assert schema is Translations
+            return Translations(texts=[Translation(ref=1, text="Die Bank of England hat den Abschlussbericht "
+                                                               "ihrer DLT Innovation Challenge veröffentlicht."),
+                                       Translation(ref=9, text="unbekannt")])
+    english = "The Bank of England published the final report of its DLT Innovation Challenge."
+    results = {"a": {"what_is_new": english, "why_relevant": "Wichtig für die Zahlungsverkehr.", "reasoning": ""},
+               "b": {"what_is_new": "Neu.", "why_relevant": "Wichtig.", "reasoning": ""}}
+    assert english_fields(results) == [("a", "what_is_new")]
+    t = Translator()
+    assert to_german(t, results) == 1 and len(t.prompts) == 1 and english in t.prompts[0]
+    assert results["a"]["what_is_new"].startswith("Die Bank of England") and results["b"]["what_is_new"] == "Neu."
+    kept = {"a": {"what_is_new": english}}
+    assert to_german(Translator(fail=GeminiUnavailable("503")), kept) == 0 and kept["a"]["what_is_new"] == english
+    assert to_german(Translator(), {"b": {"what_is_new": "Neu."}}) == 0        # nothing English: no request

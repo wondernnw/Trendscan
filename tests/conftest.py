@@ -44,6 +44,4 @@ def no_network(monkeypatch, request):
         monkeypatch.setattr(discovery, name, offline)
     from trendscan import pdf                       # no browser is started in tests: no PDF by default
     monkeypatch.setattr(pdf, "html_to_pdf", lambda html: None)
-    from trendscan import publish                   # full texts for the Lesetipp: never fetched in tests
-    from trendscan.documents import Document
-    monkeypatch.setattr(publish, "fetch_document", lambda item, *a, **k: Document("inaccessible", "Test: offline"))
+

@@ -63,11 +63,10 @@ class Writer(FakeAnalyzer):
                     "refs": list(refs)}
         if schema is ScanningSynthesis:
             return ScanningSynthesis(overview="Wichtigster Fund ist X [1][99].",
-                                     assessments=[{"ref": 2, "why": "Neue Radar-Ausgabe.",
-                                                   "deepen": "Welche Trends sind neu im Radar?"},
-                                                  {"ref": 99, "why": "x", "deepen": "y"},
-                                                  {"ref": 2, "why": "doppelt", "deepen": ""},
-                                                  {"ref": 1, "why": "Herstellerangabe zum Teilaspekt.", "deepen": " "}])
+                                     assessments=[{"ref": 2, "why": "Neue Radar-Ausgabe."},
+                                                  {"ref": 99, "why": "x"},
+                                                  {"ref": 2, "why": "doppelt"},
+                                                  {"ref": 1, "why": "Herstellerangabe zum Teilaspekt."}])
         if schema is ScoutingSynthesis:
             return ScoutingSynthesis(
                 executive_summary="Kurz: Agentic Payments [1].",
@@ -89,7 +88,7 @@ def data(env):
     add(store, 3, "2026-11-08T10:00:00+00:00", f("none"), title="Noise")
     add(store, 4, "2026-11-09T10:00:00+00:00", None, title="Still waiting")
     add(store, 5, "2026-10-01T10:00:00+00:00", f(), title="Outside the period")
-    add(store, 6, "2026-11-07T10:00:00+00:00", f("new_trend", ()), source_id="web", channel="web",
+    add(store, 6, "2026-11-07T10:00:00+00:00", f("new_trend", (), novelty=3), source_id="web", channel="web",
         title="Web candidate", url="https://good.example/w")
     for day, rows in (("2026-11-05", [{"source": "Feed", "source_id": "feed", "mode": "scanning", "status": "ok",
                                        "found": 4, "new": 4, "detail": "", "channel": "Quellenliste", "url": ""},
@@ -125,43 +124,45 @@ def test_scanning_report_follows_the_template(data):
     md = rep.markdown
     assert rep.filename == "Quellenscanning_2026-11-30"
     heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Kurzüberblick", "## 2. Neue relevante Veröffentlichungen", "## 3. Lesetipp des Monats",
-                     "## 4. Scanabdeckung"]
-    tip = md.split("## 3. Lesetipp des Monats")[1].split("## 4.")[0]     # tests are offline: no full text
-    assert "Keine Review: kein Volltext lesbar (Test: offline)" in tip and "**Kernaussagen:**" not in tip
+    assert heads == ["## 1. Kurzüberblick", "## 2. Neue relevante Veröffentlichungen",
+                     "## 3. Hot Publikationen – Prompts für Perplexity"]
+    prompts = md.split("## 3. Hot Publikationen")[1].split("Technischer Anhang")[0]   # 🔥🔥🔥 only: [2]
+    assert prompts.count("<summary>Prompt für Perplexity: ") == 1 and "```text" in prompts
+    assert "<summary>Prompt für Perplexity: [2] Radar \\[2026\\] \\*new\\*</summary>" in prompts
+    assert "[ ] Deep Dive" in prompts and "[ ] Lesetipp" in prompts and "Publikation: Radar [2026] *new*" in prompts
+    assert "Lesetipp des Monats" not in md and "📖" not in md                     # Lesetipp dropped 2026-11-28
     assert "DRAFT" not in md and "APPROVED" not in md and "Neuer Trend" not in md
     assert "Web candidate" not in md and "Outside the period" not in md and "Noise" not in md   # other function / period / irrelevant
     # citations link to the source; invalid ones are dropped
     assert "Wichtigster Fund ist X [\\[1\\]](https://example.org/2)." in md and "[99]" not in md
     assert "Beobachten" not in md and "Zur Kenntnis" not in md and "**Vertiefen** =" not in md
-    # every publication once; [99] and the duplicate are dropped
-    worth = md.split("### Lesenswert – Vertiefung empfohlen (1)")[1].split("### Weitere relevante Veröffentlichungen (1)")[0]
-    assert "#### [2] [Radar \\[2026\\] \\*new\\*](https://example.org/1)" in worth
-    assert "- **Quelle:** Example, 05.11.2026" in worth and "- **Warum interessant:** Neue Radar-Ausgabe." in worth
-    assert "- **Vertiefen:** Welche Trends sind neu im Radar?" in worth and "- **Worum es geht:** " in worth
-    assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in worth
-    assert "- **Bezug zum Trend:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in worth
-    assert "- **Branchen-Relevanz:** 🏦 Finanzmärkte gering · Zentralbanken hoch" in worth
-    rest = md.split("### Weitere relevante Veröffentlichungen (1)")[1].split("## 3.")[0]
+    # one list, every publication once and folded, most important first; [99] and the duplicate are dropped
+    rest = md.split("## 2. Neue relevante Veröffentlichungen")[1].split("## 3.")[0]
+    assert "###" not in rest                                    # no groups any more
+    assert "<summary>🔥🔥🔥 🌱 [2] Radar \\[2026\\] \\*new\\* — Example, 05.11.2026</summary>" in rest   # hot
     assert "<summary>🌿 [1] Finding 2 — Example, 06.11.2026</summary>" in rest      # folded, title visible
-    assert "_Zum Aufklappen auf eine Veröffentlichung klicken._" in rest
-    legend = ("_Bezug zum Trend: 🌱 neues Signal, kein Bezug zu bestehenden Radartrends (mögliches Trendsignal) · "
-              "🌿 Teiltrend eines Radartrends · 🌳 Obertrend, verbindet mehrere Radartrends._")
-    section = md.split("## 2. Neue relevante Veröffentlichungen")[1]
-    assert md.count(legend) == 1 and section.index(legend) < section.index("### Lesenswert")   # once, at the top
-    assert "#### [1]" not in rest and "- **Quelle:** Example, 06.11.2026" in rest
+    assert rest.index("[2] Radar") < rest.index("[1] Finding 2")
+    assert "- **Quelle:** Example, 05.11.2026" in rest and "- **Warum interessant:** Neue Radar-Ausgabe." in rest
+    assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in rest and "- **Worum es geht:** " in rest
+    assert "- **Bezug zum Trend:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in rest
+    assert "- **Branchen-Relevanz:** 🏦 Finanzmärkte gering · Zentralbanken hoch" in rest
+    legend = ("_Zum Aufklappen auf eine Veröffentlichung klicken. Bezug zum Trend: 🌱 neues Signal, kein Bezug zu "
+              "bestehenden Radartrends (mögliches Trendsignal) · 🌿 Teiltrend eines Radartrends · 🌳 Obertrend, "
+              "verbindet mehrere Radartrends · 🔥🔥🔥 Hot Publikation, Prompt für Perplexity unter 3.._")
+    assert md.count(legend) == 1 and rest.index(legend) < rest.index("<details>")   # once, at the top
+    assert "#### [" not in rest and "- **Quelle:** Example, 06.11.2026" in rest
     assert "🔗 [Zur Publikation](https://example.org/" in rest                       # folded: link inside
     assert "Herstellerangabe zum Teilaspekt." in rest and "⚠️ Herstellerangabe" in rest
     assert "🌿 Teiltrend von Quantencomputing (QC)" in rest
-    assert "- **Vertiefen:**" not in rest                      # blank hint: no line
-    assert md.count("#### [2]") == 1 and md.count("[1] Finding 2") == 1
+    assert "- **Vertiefen:**" not in rest and "Lesenswert" not in md
+    assert rest.count("[2] Radar") == 1 and rest.count("[1] Finding 2") == 1
     assert "**Auf einen Blick:** 2 neue relevante Veröffentlichungen aus 1 von 15 Quellen · 1 neue Ausgaben/Versionen" \
-           " · 1 mögliches Trendsignal · 1 mit Vertiefungsempfehlung · ⚠️ " in md      # the sub-trend is none
+           " · 1 mögliches Trendsignal · 1 Hot Publikation (🔥🔥🔥) · ⚠️ " in md      # the sub-trend is none
     # no longer in the report: lists of quiet sources, signals, recommendations, open questions
     for gone in ("Keine neuen relevanten Inhalte", "Mögliche Trendsignale (zu prüfen)", "## 4. Empfehlungen",
                  "Offene Fragen", "Vertiefungsquellen", "Alle relevanten Veröffentlichungen"):
         assert gone not in md
-    cover = md.split("## 4. Scanabdeckung")[1].split("Technischer Anhang")[0]
+    cover = md.split("#### Scanabdeckung")[1].split("#### Prüfung je Quelle")[0]       # in the appendix
     assert "- **Erreichbar:** " in cover and "nicht geprüft oder nicht erreichbar: " in cover and "4 Stanford HAI" in cover
     assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): " in cover
     # admin content only in the folded appendix
@@ -203,15 +204,20 @@ def test_scouting_report_follows_the_template(data):
     md = rep.markdown
     assert rep.filename == "Trend_Scouting_2026-11-30"
     heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Executive Summary", "## 2. Trends und Entwicklungen", "## 3. Trend News der Woche",
-                     "## 4. Neue Buzzwords und Begriffe", "## 5. Quellenverzeichnis"]
-    assert "kein Thema mit Funden von mindestens 2 verschiedenen Quellen" in md     # one publisher only
+    assert heads == ["## 1. Executive Summary", "## 2. Trends und Entwicklungen",
+                     "## 3. Hot Topics – Prompts für Perplexity", "## 4. Neue Buzzwords und Begriffe",
+                     "## 5. Quellenverzeichnis"]
+    hot = md.split("## 3. Hot Topics")[1].split("## 4.")[0]          # every topic cites the 🔥🔥🔥 finding
+    assert hot.count("<summary>Prompt für Perplexity: ") == 3 and "[ ] Blogbeitrag" in hot
+    assert "<summary>Prompt für Perplexity: Agentic Payments</summary>" in hot and "Leitfrage für den Deep Dive: Wer haftet" in hot
+    assert "Trend News der Woche" not in md and rep.counts["hot"] == 3            # Trend News dropped 2026-11-28
     assert "Finding 2" not in md and "Web candidate" in md and "Neuer Trend" not in md
     assert "Kurz: Agentic Payments [\\[1\\]](https://good.example/w)." in md
-    assert "**Auf einen Blick:** 1 relevante Funde · 1 mögliches Trendsignal · 1 zum Vertiefen · " in md
+    assert "**Auf einen Blick:** 1 relevante Funde · 1 mögliches Trendsignal · 3 Hot Topics (🔥🔥🔥) · 1 zum Vertiefen · " in md
     assert "## 1. Executive Summary\n\n**Diese Woche:** 1 mögliches Trendsignal zur Diskussion im Team und " in md
     # each topic once, as a card; only really new topics are trend signals, sub-trends are developments
     part = md.split("## 2. Trends und Entwicklungen")[1].split("## 3.")[0]
+    assert "#### 🌱 Agentic Payments 🔥🔥🔥" in part                             # hot topics marked in the cards
     signals = part.split("### Mögliche Trendsignale – zur Diskussion im Team (1)")[1].split("### Entwicklungen")[0]
     known = part.split("### Entwicklungen in bestehenden Radartrends (2)")[1]
     assert "_🌱 Neue Themen ohne Bezug zu bestehenden Radartrends." in signals
@@ -226,7 +232,7 @@ def test_scouting_report_follows_the_template(data):
     assert "- **Vertiefen:** Wer haftet, wenn der Agent zahlt?" in signals and signals.count("- **Vertiefen:**") == 1
     assert "#### Quantencomputing (QC)" in known and "- **Bezug zum Trend:** Entwicklung in Quantencomputing (QC)" in known
     assert part.count("#### ") == 3
-    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 6.", "Empfehlung",
+    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 6.", "Empfehlung:",
                  "Offene Fragen", "**Hypothese:**"):
         assert gone not in md
     assert "| AgentPay | Neuer Begriff. | [\\[1\\]](https://good.example/w) |" in md and "Hype" not in md
@@ -261,7 +267,7 @@ def test_saving_replaces_and_email_attaches_report_and_list(data):
     assert open(csv_path, "rb").read().startswith(b"\xef\xbb\xbf")
     location = email_report(settings, rep, when=NOW)
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
-    assert msg["Subject"].startswith("TrendScan: Quellenscanning 30.11.2026 – 2 neue relevante Veröffentlichungen, 1 zum Vertiefen")
+    assert msg["Subject"].startswith("TrendScan: Quellenscanning 30.11.2026 – 2 neue relevante Veröffentlichungen, 1 Hot Publikation")
     names = [a.get_filename() for a in msg.iter_attachments()]
     assert names == ["Quellenscanning_2026-11-30.html", "Fundliste_Quellenscanning_2026-11-30.csv"]
     assert "Wichtigster Fund ist X" in msg.get_body(("plain",)).get_content()
@@ -271,7 +277,8 @@ def test_saving_replaces_and_email_attaches_report_and_list(data):
     body = msg.get_body(("html",)).get_content()
     assert "Kurzüberblick" in body and "Quellenscanning_2026-11-30.html" in body
     assert "TrendScan öffnen" not in body                     # localhost: colleagues could not open it
-    assert ">zum Vertiefen</div>" in body and ">mögliche Trendsignale</div>" not in body
+    assert ">Hot Publikationen 🔥🔥🔥</div>" in body and ">mögliche Trendsignale</div>" not in body
+    assert "Prompt für Perplexity" not in body and "Prompt" not in msg.get_body(("plain",)).get_content()  # not in email
 
 
 def test_the_email_also_attaches_a_pdf_that_every_mail_preview_shows(data):
@@ -320,8 +327,13 @@ def test_for_bank_mail_filters_only_the_pdf_is_attached(data):
 
 def test_pdf_opens_every_folded_section_and_needs_no_browser_to_fail_softly(monkeypatch):
     from trendscan import pdf
-    page = '<details><summary>a</summary></details><details class="appendix"><summary>b</summary></details>'
-    assert pdf.for_print(page).count(" open>") == 2
+    page = ('<head></head><details><summary>[1] Titel</summary><div class="fold"><p>Text</p></div></details>'
+            '<details class="appendix"><summary>Anhang</summary><h4>Methode</h4></details>')
+    out = pdf.for_print(page)
+    assert "<details" not in out and "<summary" not in out              # nothing left to click open
+    assert '<section class="card"><h3>[1] Titel</h3><div class="fold"><p>Text</p></div></section>' in out
+    assert '<section class="appendix"><h2>Anhang</h2><h4>Methode</h4></section>' in out   # headings: bookmarks
+    assert "section.card" in out.split("</head>")[0]
     monkeypatch.setattr(pdf, "find_browser", lambda: None)
     assert real_html_to_pdf("<p>x</p>") is None           # the real converter (conftest stubs pdf.html_to_pdf)
 
@@ -670,3 +682,20 @@ def test_a_manual_report_or_an_exhausted_quota_never_waits(data):
     quota = Overloaded(bad=5, error="Free-tier quota or rate limit reached (HTTP 429). Try again later.")
     rep, waits, _ = scheduled_report(data, quota)
     assert waits == [] and not rep.gemini_temporary            # waiting does not help against a quota
+
+
+def test_an_older_publication_newly_listed_on_a_watched_page_shows_its_own_date():
+    """The period counts the day of discovery; readers see the publication date and when it was found."""
+    from trendscan.report import finding_date, shown_date, source_line
+    r = {"channel": "watch", "published": "2026-05-12", "first_seen": "2026-11-28T06:00:00+00:00",
+         "publisher": "Bank of England", "source_name": "BoE", "found_via": ""}
+    assert finding_date(r)[:10] == "2026-11-28" and shown_date(r) == "2026-05-12"
+    assert source_line(r) == "Bank of England, 12.05.2026 · neu entdeckt am 28.11.2026"
+    same = dict(r, channel="source", published="2026-11-28T09:00")
+    assert source_line(same) == "Bank of England, 28.11.2026"                       # no note when it is fresh
+
+
+def test_the_pdf_has_no_hint_to_click_open():
+    from trendscan import pdf
+    page = "<head></head><p><em>Zum Aufklappen auf eine Veröffentlichung klicken. Bezug zum Trend: 🌱 neu.</em></p>"
+    assert pdf.for_print(page).endswith("<p><em>Bezug zum Trend: 🌱 neu.</em></p>")

@@ -22,10 +22,14 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}
 
 # ---------- Markdown -> safe HTML ----------
 
+CODE = re.compile(r"(^```.*?^```[ \t]*$)", re.S | re.M)
+
+
 def _to_html(text: str) -> str:
-    """Markdown to HTML. Raw HTML in the text is shown as text, never executed."""
-    text = text.replace("<", "&lt;")
-    out = md_lib.markdown(text, extensions=["tables", "sane_lists"], output_format="html")
+    """Markdown to HTML. Raw HTML in the text is shown as text, never executed. Code blocks (the Perplexity
+    prompts) are escaped by Markdown itself, so "<" is only replaced outside of them."""
+    text = "".join(part if part.startswith("```") else part.replace("<", "&lt;") for part in CODE.split(text))
+    out = md_lib.markdown(text, extensions=["tables", "sane_lists", "fenced_code"], output_format="html")
     out = re.sub(r'<a href="(?!https?://|#)[^"]*"', '<a href="#"', out)          # only web links
     out = re.sub(r'<a href="([^"]+)">\[(\d+)\]</a>', r'<a class="cite" href="\1" title="Quelle \2">\2</a>', out)
     out = out.replace('<a href="http', '<a target="_blank" rel="noopener" href="http')
@@ -110,6 +114,9 @@ details > summary::before { content:"▸"; display:inline-block; width:18px; col
 details[open] > summary::before { content:"▾"; }
 details > .fold { padding:0 16px 8px; border-top:1px solid var(--line); }
 details.appendix { background:var(--zebra); font-size:14px; }
+pre { white-space:pre-wrap; word-break:break-word; background:var(--zebra); border:1px solid var(--line);
+      border-radius:8px; padding:12px 14px; font-size:12.5px; line-height:1.45; }
+code { font-family:ui-monospace, Menlo, Consolas, monospace; }
 footer { color:var(--muted); font-size:13px; padding:18px 16px 40px; text-align:center; }
 @media (max-width:640px) { main { padding:4px 18px 24px; } h1 { font-size:23px; } }
 @media print {
@@ -181,10 +188,10 @@ def email_html(mode: str, start: date, end: date, counts: dict, markdown_text: s
     a, s, _ = ACCENT.get(mode, ACCENT["scanning"])
     title, _, _ = _split_header(markdown_text)
     overview = _email_inline_styles(_body_html(first_section(markdown_text)), a, s)
-    figures = ([(counts.get("relevant", 0), "neue relevante Veröffentlichungen"), (counts.get("deepen", 0), "zum Vertiefen"),
+    figures = ([(counts.get("relevant", 0), "neue relevante Veröffentlichungen"), (counts.get("hot", 0), "Hot Publikationen 🔥🔥🔥"),
                 (counts.get("updates", 0), "neue Ausgaben/Versionen")] if mode == "scanning" else
                [(counts.get("relevant", 0), "relevante Funde"), (counts.get("signals", 0), "mögliche Trendsignale"),
-                (counts.get("deepen", 0), "zum Vertiefen")])
+                (counts.get("hot", 0), "Hot Topics 🔥🔥🔥")])
     cells = "".join(
         f'<td width="33%" style="padding:12px 8px;text-align:center;background:{s};border-radius:8px">'
         f'<div style="font-size:24px;font-weight:700;color:{a}">{n}</div>'

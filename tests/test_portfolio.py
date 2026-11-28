@@ -106,9 +106,9 @@ def test_scanning_report_uses_cadence_priority_and_manual_sources(portfolio):
     assert "Single paper" in writer.prompts[0] and "Issue 11, 2026" in writer.prompts[0]
     # quiet sources are no longer listed in the main part
     assert "Keine neuen relevanten Inhalte" not in main and "Keine neue Ausgabe im Zeitraum" not in main
-    # manual source: reminder with link in the coverage section
-    assert "- **Bitte manuell prüfen** (Website sperrt automatische Zugriffe): [Closed Site](https://closed.example/)." in main
+    # manual source: reminder with link in the coverage section of the appendix
     appendix = md.split("Technischer Anhang")[1]
+    assert "- **Bitte manuell prüfen** (Website sperrt automatische Zugriffe): [Closed Site](https://closed.example/)." in appendix
     assert "| 26 ¹ | Team Addition | Kern | jährlich |" in appendix and "¹ Ergänzung auf Wunsch des Teams" in appendix
     assert "| 4 | Closed Site | Vertiefung | unregelmäßig | – | 0 (0) | 0 | 0 | ✋ manuell prüfen: HTTP 403 |" in appendix
 
@@ -201,36 +201,56 @@ def test_findings_of_switched_off_sources_leave_reports_and_come_back():
     assert belongs_to({"source_id": "web-bing", "channel": "web"}, "scouting", sources)   # web search: no config entry
 
 
-def test_function_column_of_the_portfolio_matches_the_configuration():
-    """The column Funktion in the reference list documents the split; config/sources.yaml does it.
-    Both must agree, so the team list never tells something else than the reports do."""
+TEAM_LIST = """# Quellenübersicht
+
+## 1. Sektorübergreifende Quellen
+
+| Quelle | Inhalt und Nutzen | Veröffentlichungsrhythmus | Zugang |
+|---|---|---|---|
+| Daily News | Nachrichten | Mehrmals täglich | Freemium |
+| Annual Radar | Radar | Jährlich; ergänzende Inhalte laufend | Kostenlos |
+
+## 2. Data & AI
+
+| Quelle | Inhalt und Nutzen | Veröffentlichungsrhythmus | Zugang |
+|---|---|---|---|
+| Weekly Letter – Jane Doe | Newsletter | Wöchentlich | Kostenlos |
+
+---
+
+*Stand: 21.11.2026 · 3 kuratierte Quellen.*
+"""
+
+
+def test_the_team_list_without_numbers_is_numbered_in_list_order(tmp_path):
+    from trendscan.config import load_source_list, number_sources
+    path = tmp_path / "Quellenportfolio.md"
+    path.write_text(TEAM_LIST, encoding="utf-8")
+    title, entries = load_source_list(path)
+    assert title == "Quellenportfolio (21.11.2026)"
+    assert [(e["list_no"], e["name"], e["cadence"]) for e in entries] == [
+        ("1", "Daily News", "daily"), ("2", "Annual Radar", "yearly"), ("3", "Weekly Letter – Jane Doe", "daily")]
+    sources = [{"id": "w", "list_entry": "weekly letter - jane doe"}, {"id": "old", "list_entry": "Gone"},
+               {"id": "addition", "list_no": "26"}]
+    assert [s["list_no"] for s in number_sources(sources, entries)] == ["3", "", "26"]   # by name, not position
+
+
+def test_every_source_of_the_team_list_is_connected_and_nothing_else():
+    """reference/Quellenportfolio.md is the team's list; config/sources.yaml connects each row by its name.
+    A renamed or new row without an entry (or an entry for a row that is gone) fails here."""
     from pathlib import Path
-    from trendscan.config import load_source_list
+    from trendscan.config import load_source_list, number_sources
     root = Path(__file__).resolve().parents[1]
-    _, entries = load_source_list(root / "reference" / "Quellenportfolio_Tech_Trend_Scouting.md")
-    sources = yaml.safe_load((root / "config" / "sources.yaml").read_text())["sources"]
-    assert [e["list_no"] for e in entries] == [str(n) for n in range(1, 33)]
-    for e in entries:
-        modes = {s.get("mode", "scanning") for s in sources
-                 if str(s.get("list_no", "")) == e["list_no"] and s.get("enabled", True)}
-        expected = {"Trend Scouting": {"scouting"}, "Quellenscanning": {"scanning"}}.get(
-            e["function"], {"scouting", "scanning"})
-        assert modes == expected, f"Nr. {e['list_no']} {e['name']}: Liste sagt {e['function']!r}, Konfiguration {modes}"
-
-
-def test_overview_by_function_matches_the_function_column():
-    """The grouped overview at the top of the reference list lists every number once, in its function."""
-    import re
-    from pathlib import Path
-    from trendscan.config import load_source_list
-    path = Path(__file__).resolve().parents[1] / "reference" / "Quellenportfolio_Tech_Trend_Scouting.md"
-    _, entries = load_source_list(path)
-    overview = path.read_text(encoding="utf-8").split("## Übersicht nach Funktion")[1].split("\n## ")[0]
-    groups = {}
-    for part in overview.split("\n### ")[1:]:
-        head = part.split(" –")[0].strip()
-        groups[head] = re.findall(r"^- (\d+) ", part, flags=re.M)
-    for e in entries:
-        key = e["function"] if e["function"] in ("Trend Scouting", "Quellenscanning") else "Beide"
-        assert e["list_no"] in groups[key], f"Nr. {e['list_no']} fehlt in der Übersicht unter {key}"
-    assert sorted(n for g in groups.values() for n in g) == sorted(e["list_no"] for e in entries)
+    _, entries = load_source_list(root / "reference" / "Quellenportfolio.md")
+    sources = [s for s in yaml.safe_load((root / "config" / "sources.yaml").read_text())["sources"]
+               if s.get("enabled", True)]
+    numbered = number_sources(sources, entries)
+    assert len(entries) == 29
+    unknown = [s["id"] for s in numbered if s.get("list_entry") and not s["list_no"]]
+    assert not unknown, f"list_entry ohne Zeile in der Quellenliste: {unknown}"
+    missing = [e["name"] for e in entries if not any(s["list_no"] == e["list_no"] for s in numbered)]
+    assert not missing, f"Quellen der Liste ohne technische Anbindung: {missing}"
+    modes = lambda name: {s.get("mode", "scanning") for s in numbered
+                          if s.get("list_entry") and s["list_no"] == next(e["list_no"] for e in entries if e["name"] == name)}
+    assert modes("Import AI – Jack Clark") == {"scouting"} and modes("Finextra") == {"scouting", "scanning"}
+    assert modes("EZB – Working Papers") == {"scanning"}
