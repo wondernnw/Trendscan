@@ -1,10 +1,11 @@
-"""Reports of the two functions, following the team's prompt templates.
+"""The weekly report (since 30.11.2026 Trend Scouting and Quellenscanning in one report):
 
-  Quellenscanning_[STICHTAG].md   1 Kurzüberblick · 2 Neue relevante Veröffentlichungen
-                                  · 3 Hot Publikationen – Prompts für Perplexity · Anhang (Scanabdeckung)
   Trend_Scouting_[STICHTAG].md    1 Executive Summary · 2 Trends und Entwicklungen
-                                  · 3 Hot Topics – Prompts für Perplexity · 4 Neue Buzzwords und Begriffe
-                                  · 5 Quellenverzeichnis · Anhang: Suchprotokoll
+                                  · 3 Neue Veröffentlichungen aus dem Quellenportfolio
+                                  · 4 Prompts für Perplexity (Hot Topics, Hot Publikationen)
+                                  · 5 Neue Buzzwords und Begriffe · 6 Quellenverzeichnis
+                                  · Anhang: Suchprotokoll, Scanabdeckung
+  Older Quellenscanning_[STICHTAG].md reports stay readable.
 
 Division of labour, so that nothing verifiable is left to the language model:
   * TrendScan writes everything that must be exact, from the stored findings: titles, dates,
@@ -43,7 +44,9 @@ FILE_PREFIX = {"scanning": "Quellenscanning", "scouting": "Trend_Scouting"}     
 # all names a report of the function may have (older reports were called Source_Scanning_…)
 PREFIXES = {"scanning": ("Quellenscanning_", "Source_Scanning_"), "scouting": ("Trend_Scouting_",)}
 ALL_PREFIXES = PREFIXES["scanning"] + PREFIXES["scouting"]
-TITLES = {"scanning": "Quellenscanning", "scouting": "Technology Trend Scouting"}
+TITLES = {"scanning": "Quellenscanning", "scouting": "Technology Trend Scouting – Wochenbericht"}
+SCANNING_MERGED = ("Das Quellenscanning ist seit 30.11.2026 Teil des wöchentlichen Berichts "
+                   "(python -m trendscan scouting).")
 SYNTHESIS_TIMEOUT_S = 300       # a month of findings is a long request
 MAX_SELF_CHECK_QUERIES = 6
 
@@ -119,7 +122,8 @@ def needs_collection(store: Store, mode: str, end: date, now: datetime | None = 
     """Collect before a report? Only if the period ends today and the last collection is older than
     COLLECT_MAX_AGE_H hours (the daily collection covers everything before today)."""
     now = now or datetime.now().astimezone()
-    age = collection_age_h(store, mode, now)
+    ages = [collection_age_h(store, m, now) for m in report_modes(mode)]     # the oldest one counts
+    age = None if None in ages else max(ages)
     if end < now.date():
         return False, "period ended before today: the daily collections already cover it"
     if age is None:
@@ -127,6 +131,11 @@ def needs_collection(store: Store, mode: str, end: date, now: datetime | None = 
     if age > COLLECT_MAX_AGE_H:
         return True, f"last collection {age:.0f} h ago"
     return False, f"last collection {age * 60:.0f} min ago" if age < 1 else f"last collection {age:.1f} h ago"
+
+
+def report_modes(mode: str) -> tuple[str, ...]:
+    """What a report collects: the weekly report both kinds of sources."""
+    return ("scanning", "scouting") if mode == "scouting" else (mode,)
 
 
 def wants_self_check(mode: str, end: date, today: date | None = None) -> bool:
@@ -145,13 +154,6 @@ def last_due(job: str, sched: dict, now: datetime) -> datetime | None:
             if (day.weekday() + 1) % 7 == target and when <= now:
                 return when
         return None
-    if job == "scanning":
-        d = int(sched.get("day") or 1)
-        this = datetime.combine(now.date().replace(day=d), time(hour, minute)).astimezone()
-        if this <= now:
-            return this
-        prev = (now.date().replace(day=1) - timedelta(days=1)).replace(day=d)
-        return datetime.combine(prev, time(hour, minute)).astimezone()
     return None
 
 
@@ -225,17 +227,6 @@ RELATION_HELP = ("relation: new_trend = no relation to existing radar trends; su
                  "between subtrend and existing, choose existing. Never claim that something IS a new trend.")
 
 
-class Assessment(BaseModel):
-    ref: int = Field(description="Number [n] of the publication.")
-    why: str = Field(description="1-2 sentences: why this publication can be interesting for the technology trend "
-                                 "management team of a central bank. An assessment; do not repeat the facts.")
-
-
-class ScanningSynthesis(BaseModel):
-    overview: str = Field(description="Kurzüberblick: the most important insights, 3-6 sentences, with [n].")
-    assessments: list[Assessment] = Field(description="One entry for EVERY numbered publication.")
-
-
 class Buzzword(BaseModel):
     term: str
     explanation: str
@@ -288,24 +279,37 @@ class Selection:
     waiting: list[dict]                  # not classified yet
     refs: dict[str, int] = field(default_factory=dict)   # item_id -> [n]
     since: date | None = None            # set when the period was cut to the first collection
+    publications: set[str] = field(default_factory=set)   # item_ids from the portfolio's scanning sources
+
+    def is_publication(self, r: dict) -> bool:
+        return r["item_id"] in self.publications
 
 
 def select(store: Store, settings: Settings, mode: str, start: date, end: date) -> Selection:
+    """The findings of a report. The weekly report ("scouting", user decision 2026-11-30: one report
+    instead of two) takes both kinds: news (scouting sources and web search) first, by technology area,
+    most novel first, then newest; then the publications of the portfolio's scanning sources, by source
+    list entry, newest first. mode "scanning" (only the publications) remains for the section and tests."""
     sources = {s["id"]: s for s in load_sources_all(settings)}
-    rows = [r for r in store.radar_inbox() if belongs_to(r, mode, sources) and in_period(r, start, end)]
+    rows = [r for r in store.radar_inbox() if mode_of(r, sources) != "off" and in_period(r, start, end)]
+    pub_ids = {r["item_id"] for r in rows if mode_of(r, sources) == "scanning"}
+    if mode == "scanning":
+        rows = [r for r in rows if r["item_id"] in pub_ids]
     done = [r for r in rows if r["radar_status"] == "done" and r["radar"]]
     done_ids = {r["item_id"] for r in done}
     relevant = [r for r in done if r["radar"]["relation"] != "none"]
-    if mode == "scanning":   # by source list entry, newest first
-        relevant.sort(key=lambda r: finding_date(r), reverse=True)
-        relevant.sort(key=lambda r: str(sources.get(r["source_id"], {}).get("list_no", "99")))
-    else:                    # by technology area, most novel first, then newest
-        order = list(AREAS)
-        relevant.sort(key=lambda r: finding_date(r), reverse=True)
-        relevant.sort(key=lambda r: (min((order.index(a) for a in r["radar"]["areas"]), default=len(order)),
-                                     -r["radar"]["novelty"]))
+    news = [r for r in relevant if r["item_id"] not in pub_ids]
+    pubs = [r for r in relevant if r["item_id"] in pub_ids]
+    order = list(AREAS)
+    news.sort(key=lambda r: finding_date(r), reverse=True)
+    news.sort(key=lambda r: (min((order.index(a) for a in r["radar"]["areas"]), default=len(order)),
+                             -r["radar"]["novelty"]))
+    pubs.sort(key=lambda r: finding_date(r), reverse=True)
+    pubs.sort(key=lambda r: str(sources.get(r["source_id"], {}).get("list_no", "99")))
+    relevant = news + pubs
     sel = Selection(mode, start, end, rows, relevant, [r for r in rows if r["item_id"] not in done_ids])
     sel.refs = {r["item_id"]: n for n, r in enumerate(relevant, 1)}
+    sel.publications = pub_ids
     return sel
 
 
@@ -356,7 +360,8 @@ def finding_lines(sel: Selection, names: dict) -> str:
                    f"{MATURITY[f['maturity']]} | {SOURCE_TYPES[f['source_type']]}"
                    f"{' | Neue Version/Aktualisierung' if f['is_update'] else ''} | Neuheit {f['novelty']}/3 | "
                    f"Fakten: {f['what_is_new']} | Einschätzung: {f['why_relevant']} | "
-                   f"Relevanz FM {f['relevance_financial_markets']}, ZB {f['relevance_central_banks']}")
+                   f"Relevanz FM {f['relevance_financial_markets']}, ZB {f['relevance_central_banks']}"
+                   + (" | Portfolio-Publikation" if sel.is_publication(r) else ""))
     return "\n".join(out)
 
 
@@ -364,11 +369,11 @@ def finding_lines(sel: Selection, names: dict) -> str:
 
 def _synthesis_prompt(mode: str, sel: Selection, trends: list[dict]) -> str:
     names = {t["id"]: t["name"] for t in trends}
-    task = ("""Write the synthesis of a monthly SOURCE SCANNING report (selected sources only). The team wants
-to know: which new relevant publications are there and why can they be interesting?
-- overview: Kurzüberblick of the most important insights.
-- assessments: one entry for EVERY numbered publication: why it can be interesting (1-2 sentences).""" if mode == "scanning" else """Write the synthesis of a TECHNOLOGY TREND SCOUTING report:
-- executive_summary: most important insights and especially relevant possible trend signals.
+    task = ("""Write the synthesis of a WEEKLY TECHNOLOGY TREND SCOUTING report:
+- executive_summary: most important insights and especially relevant possible trend signals; also name
+  the most important new publications of the source portfolio (findings marked "Portfolio-Publikation").
+  The report lists those publications in a section of their own; use them in topics only where they
+  belong to a topic.
 - topics: the important trends and developments of the period, EACH TOPIC ONCE (merge findings about the
   same topic into one entry), most important first, usually 5-12. For each: title; facts (what happened);
   assessment (why it matters; hypotheses marked as such); relation to the radar with trend ids (new_trend
@@ -447,19 +452,14 @@ def synthesize(analyzer: GeminiAnalyzer, mode: str, sel: Selection, trends: list
     """Returns (synthesis, problem). synthesis is None if Gemini could not write it."""
     if not sel.relevant:
         return None, "keine relevanten Funde"
-    schema = ScanningSynthesis if mode == "scanning" else ScoutingSynthesis
     try:
-        result = analyzer.generate(_synthesis_prompt(mode, sel, trends), schema).model_dump()
+        result = analyzer.generate(_synthesis_prompt(mode, sel, trends), ScoutingSynthesis).model_dump()
     except (GeminiUnavailable, AnalysisFailed) as exc:
         return None, str(exc)
     ids = {t["id"] for t in trends}
     names = {t["id"]: t["name"] for t in trends}
     valid = set(range(1, len(sel.relevant) + 1))
     result = keep_terms(clean_refs(result, valid))
-    seen: set[int] = set()
-    if "assessments" in result:                       # scanning: one per publication, valid and unique
-        result["assessments"] = [a for a in result["assessments"]
-                                 if a["ref"] in valid and not (a["ref"] in seen or seen.add(a["ref"]))]
     for x in result.get("topics", []):
         if x["title"].strip() in names:                # "AIA" alone says little: "AIA KI-Agenten"
             x["title"] = trend_label(x["title"].strip(), names)
@@ -586,14 +586,12 @@ def _header(mode: str, sel: Selection, now: datetime) -> list[str]:
 def _appendix(mode: str, settings: Settings, trends: list, facts: str, parts: list[str], limits: list[str]) -> list[str]:
     title, _ = load_source_list(settings.source_list_file)
     lines = ["#### Methode und Hinweise", "",
-             f"- Erstellt mit TrendScan ({MODE_NAMES[mode]}); Einordnung und Zusammenfassung durch Gemini "
+             f"- Erstellt mit TrendScan (Wochenbericht); Einordnung und Zusammenfassung durch Gemini "
              f"({settings.gemini_model}).",
              f"- Referenzen: {title or 'Quellenliste'} · Trend_Radar.md ({len(trends)} Trends).",
-             ("- „Worum es geht“ gibt die Quelle wieder; „Warum interessant“ und der Neuheitsgrad sind "
-              "Einschätzungen. Die Prompts für Perplexity setzt TrendScan selbst zusammen (ohne Gemini)."
-              if mode == "scanning" else
-              "- „Was ist passiert“ gibt die Quellen wieder; „Warum wichtig“, Umsetzungsstand, Branchen-Relevanz und „Vertiefen“ "
-              "sind Einschätzungen (Hypothesen sind gekennzeichnet)."),
+             "- „Was ist passiert“ und „Worum es geht“ geben die Quellen wieder; „Warum wichtig“, „Warum interessant“, "
+             "Neuheitsgrad, Umsetzungsstand, Branchen-Relevanz und „Vertiefen“ sind Einschätzungen (Hypothesen sind "
+             "gekennzeichnet). Die Prompts für Perplexity setzt TrendScan selbst zusammen (ohne Gemini).",
              f"- Kennzahlen: {facts}", ""] + parts + ["#### Methodische Grenzen", ""]
     lines += [f"- {x}" for x in limits]
     lines += ["", "Vollständige Liste aller Funde des Zeitraums (inkl. nicht relevanter): Fundliste (CSV)."]
@@ -661,7 +659,7 @@ def coverage_rows(settings: Settings, sel: Selection, runs: list[dict], store: S
                 "news_part": bool(tech) and len(tech) < len(active)}
         if active and not tech:          # a news stream: evaluated weekly in Trend Scouting
             rows.append(base | {"via": "–", "checks": 0, "ok": 0, "manual": False, "news": True,
-                                "status": "↪ Nachrichtenstrom, im Trend Scouting ausgewertet"})
+                                "status": "↪ Nachrichtenstrom, ausgewertet in Abschnitt 2"})
             continue
         manual = [s for s in tech if s.get("type") == "manual"]
         if manual:
@@ -748,99 +746,59 @@ def _importance(r: dict) -> tuple:
             min(level[f["relevance_central_banks"]], level[f["relevance_financial_markets"]]), -f["novelty"])
 
 
-def render_scanning(sel: Selection, syn: dict | None, problem: str, settings: Settings, trends: list[dict],
-                    runs: list[dict], now: datetime, store: Store | None = None) -> tuple[str, str]:
-    names = {t["id"]: t["name"] for t in trends}
-    entries = source_entries(settings)
-    sources = {s["id"]: s for s in load_sources_all(settings)}
-    core = sel.relevant
-    updates = sum(r["radar"]["is_update"] for r in core)
-    signals = sum(r["radar"]["relation"] in SIGNALS for r in core)
-    rows_cov, cov_gaps = coverage_rows(settings, sel, runs, store)
+def _publication_cards(pubs: list[dict], hot: list[dict], sel: Selection, names: dict) -> list[str]:
+    """Section 3 of the weekly report: one folded card per new publication of the portfolio's scanning
+    sources (formerly the monthly Quellenscanning), most important first."""
+    if not pubs:
+        return ["_Im Zeitraum keine neuen relevanten Veröffentlichungen in den Quellen des Portfolios._", ""]
+    marks = [SIGNAL_LEGEND] if any(r["radar"]["relation"] in SIGNAL_MARK for r in pubs) else []
+    marks += ["🔥🔥🔥 Hot Publikation, Prompt für Perplexity unter 4"] if hot else []
+    md = [f"_Zum Aufklappen auf eine Veröffentlichung klicken."
+          + (f" Bezug zum Trend: {' · '.join(marks)}." if marks else "") + "_", ""]
+    for r in pubs:
+        n = sel.refs[r["item_id"]]
+        md += _fold(f"{'🔥🔥🔥 ' if r in hot else ''}{SIGNAL_MARK.get(r['radar']['relation'], '')}[{n}] "
+                    f"{_md(r['title'])} — {_md(r['publisher'] or r['source_name'])}, {_de(shown_date(r))}",
+                    _link_line(r) + _publication(r, n, names, None)[2:])
+    return md
+
+
+def _coverage(settings: Settings, sel: Selection, runs: list[dict], store: Store | None) -> tuple[list[str], list[str]]:
+    """Scanabdeckung of the portfolio's sources in the period (appendix): reachability, sources to check
+    by hand, sources quiet much longer than their cadence, and a table per source. Returns (lines, gaps)."""
+    rows_cov, gaps = coverage_rows(settings, sel, runs, store)
     unreachable = [f"{r['no']} {r['name']}" for r in rows_cov if r["status"].startswith(("❌", "⚪"))]
     manual = [r for r in rows_cov if r.get("manual")]
     quiet_alarm = [r for r in rows_cov if r.get("quiet")]
-    news_rows = [r for r in rows_cov if r["news"]]          # news streams: in Trend Scouting
-    news_parts = [r for r in rows_cov if r["news_part"]]    # news in Trend Scouting, reports here
+    news_rows = [r for r in rows_cov if r["news"]]
     rows_cov = [r for r in rows_cov if not r["news"]]
-    entries = [e for e in entries if e["list_no"] not in {r["no"] for r in news_rows}]
-    with_news = {list_no(sources.get(r["source_id"], {}).get("list_no", "")) for r in core}
-
-    assessed = {a["ref"]: a for a in (syn or {}).get("assessments", [])}
-    hot = [r for r in sorted(core, key=_importance) if r["radar"]["novelty"] == HOT]   # 🔥🔥🔥
-
-    glance = (f"**Auf einen Blick:** {len(core)} neue relevante Veröffentlichungen aus {len(with_news)} von "
-              f"{len(entries)} Quellen · {updates} neue Ausgaben/Versionen · {_signals_text(signals)}"
-              + f" · {len(hot)} {'Hot Publikation' if len(hot) == 1 else 'Hot Publikationen'} (🔥🔥🔥)"
-              + (f" · ⚠️ {len(unreachable)} Quellen nicht geprüft/erreichbar" if unreachable else ""))
-    md = _header("scanning", sel, now)
-    md += ["## 1. Kurzüberblick", ""]
-    if not core:
-        md.append("**Im Zeitraum wurden in den geprüften Quellen keine neuen relevanten Veröffentlichungen gefunden.**")
-    else:
-        md.append(linkify(syn["overview"], sel) if syn else _missing(problem))
-    md += ["", glance, ""]
-
-    md += ["## 2. Neue relevante Veröffentlichungen", ""]
-    if not core:
-        md += ["_Keine._", ""]
-    else:                                # one list, most important first, one folded card each
-        marks = [SIGNAL_LEGEND] if any(r["radar"]["relation"] in SIGNAL_MARK for r in core) else []
-        marks += ["🔥🔥🔥 Hot Publikation, Prompt für Perplexity unter 3."] if hot else []
-        md += [f"_Zum Aufklappen auf eine Veröffentlichung klicken."
-               + (f" Bezug zum Trend: {' · '.join(marks)}." if marks else "") + "_", ""]
-        for r in sorted(core, key=_importance):
-            n = sel.refs[r["item_id"]]
-            tip = "🔥🔥🔥 " if r in hot else ""
-            md += _fold(f"{tip}{SIGNAL_MARK.get(r['radar']['relation'], '')}[{n}] {_md(r['title'])} — "
-                        f"{_md(r['publisher'] or r['source_name'])}, {_de(shown_date(r))}",
-                        _link_line(r) + _publication(r, n, names, assessed.get(n, {}).get("why"))[2:])
-
-    md += _prompt_section("## 3. Hot Publikationen – Prompts für Perplexity",
-                          [(f"[{sel.refs[r['item_id']]}] {_md(r['title'])}", scanning_prompt(r, sel, names)) for r in hot],
-                          "Veröffentlichungen mit 🔥🔥🔥 (möglicherweise bedeutende Veränderung). Prompt kopieren, "
-                          "Zweck markieren (Deep Dive oder Lesetipp) und in Perplexity einfügen.",
-                          "_Im Zeitraum keine Veröffentlichung mit 🔥🔥🔥 – keine Prompts._")
     ok = sum(r["status"].startswith("✅") for r in rows_cov)
     partly = sum(r["status"].startswith("⚠️") for r in rows_cov)
     auto = len(rows_cov) - len(manual)
     parts = [f"{ok} von {auto} automatisch geprüften Quellen bei jeder Prüfung erreichbar"]
     if partly:
-        parts.append(f"{partly} teilweise (einzelne Abrufe gescheitert, Details in der Tabelle im Anhang)")
+        parts.append(f"{partly} teilweise (einzelne Abrufe gescheitert, Details in der Tabelle)")
     if unreachable:
         parts.append(f"⚠️ nicht geprüft oder nicht erreichbar: {_md(', '.join(unreachable))}")
     if manual:
         parts.append(f"{len(manual)} weitere bitte manuell prüfen (siehe unten)")
-    cover = ["#### Scanabdeckung", "", f"- **Erreichbar:** {'; '.join(parts)}."]
+    lines = ["#### Scanabdeckung", "", f"- **Erreichbar:** {'; '.join(parts)}."]
     if manual:
-        cover.append("- **Bitte manuell prüfen** (Website sperrt automatische Zugriffe): "
+        lines.append("- **Bitte manuell prüfen** (Website sperrt automatische Zugriffe): "
                      + ", ".join(f"[{_md(r['name'])}]({r['url']})" for r in manual) + ".")
-    cover.append("- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): "
+    lines.append("- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): "
                  + (_md(", ".join(f"{r['no']} {r['name']}" for r in quiet_alarm)) + " (Details in der Tabelle)."
                     if quiet_alarm else "keine."))
-    cover += [""]
-
-    facts = (f"{len(core)} relevante von {len(sel.rows)} geprüften Funden; "
-             f"{updates} neue Ausgaben/Versionen; {len(sel.waiting)} noch nicht eingeordnet; Scans im Zeitraum: "
-             f"{len(runs)} ({', '.join(_de(d) for d in sorted({run['started_at'][:10] for run in runs})) or 'keine'}).")
-    table = cover + ["#### Prüfung je Quelle", "",
-             "| Nr. | Quelle | Priorität | Takt | Geprüft über | Prüfungen (erfolgreich) | Funde | relevant | Status |",
-             "|---|---|---|---|---|---|---|---|---|"]
-    table += [f"| {r['no']}{' ¹' if r['addition'] else ''} | {_md(r['name'])} | {r['priority']} | "
+    lines += ["", "#### Prüfung je Quelle", "",
+              "| Nr. | Quelle | Priorität | Takt | Geprüft über | Prüfungen (erfolgreich) | Funde | relevant | Status |",
+              "|---|---|---|---|---|---|---|---|---|"]
+    lines += [f"| {r['no']}{' ¹' if r['addition'] else ''} | {_md(r['name'])} | {r['priority']} | "
               f"{CADENCE_NAMES[r['cadence']]} | {_md(r['via'])} | {r['checks']} ({r['ok']}) | {r['found']} | "
               f"{r['relevant']} | {r['status']}{' · ⚠️ ' + r['quiet'] if r['quiet'] else ''} |"
               for r in sorted(rows_cov + news_rows, key=lambda r: int(r["no"]) if r["no"].isdigit() else 999)]
-    table += ["", "¹ Ergänzung auf Wunsch des Teams, nicht im Quellenportfolio.", ""] \
+    lines += ["", "¹ Ergänzung auf Wunsch des Teams, nicht im Quellenportfolio.", ""] \
         if any(r["addition"] for r in rows_cov) else [""]
-    if news_rows:
-        table += ["Nachrichtenportale aus dem Quellenportfolio werden wöchentlich im Trend Scouting ausgewertet: "
-                  + _md(", ".join(f"{r['no']} {r['name']}" for r in news_rows)) + "."
-                  + (" Bei " + _md(", ".join(f"{r['no']} {r['name']}" for r in news_parts))
-                     + " stehen hier nur die Berichte, die Nachrichten im Trend Scouting." if news_parts else ""), ""]
-    md += _appendix("scanning", settings, trends, facts, table,
-                    cov_gaps + _waiting_gap(sel) + _standard_gaps("scanning"))
-    summary = _plain(syn["overview"] if syn else "") + "\n\n" + _plain(glance.replace("**", ""))
-    return "\n".join(md) + "\n", summary.strip()
+    return lines, gaps
 
 
 # ---------- Hot Topics / Hot Publikationen: prompts for Perplexity ----------
@@ -954,6 +912,31 @@ def _topic(t: dict, sel: Selection, names: dict) -> list[str]:
         ("Weitere Quellen", _cites(t["refs"], sel, text)))
 
 
+def notable_rest(syn: dict, sel: Selection) -> list[dict]:
+    """Relevant findings with 🔥🔥🔥 that neither a topic nor the executive summary cites, in reference order
+    (user decision 2026-11-29: nothing hot may get lost in the merging; 🔥🔥 would be most findings)."""
+    texts = [syn.get("executive_summary", "")]
+    cited: set[int] = set()
+    for t in syn.get("topics", []):
+        cited |= set(t["refs"])
+        texts += [t["facts"], t["assessment"], t["evidence"], t["deepen"]]
+    cited |= {int(n) for n in re.findall(r"\[(\d+)\]", " ".join(texts))}
+    return [r for r in sel.relevant if r["radar"]["novelty"] == HOT and sel.refs[r["item_id"]] not in cited
+            and not sel.is_publication(r)]                 # publications have section 3
+
+
+def _notable(rows: list[dict], sel: Selection, names: dict) -> list[str]:
+    if not rows:
+        return []
+    lines = [f"- {'🔥' * r['radar']['novelty']} {_ref_link(sel.refs[r['item_id']], sel)} {_title(r)} — "
+             f"{_md(_publisher(r))}, {_de(shown_date(r))}  \n"
+             f"  {_md(r['radar']['what_is_new'])} _({relation_text(r['radar']['relation'], r['radar']['trend_ids'], names)})_"
+             for r in rows]
+    return ([f"### Weitere bemerkenswerte Funde ({len(rows)})", "",
+             "_Funde mit 🔥🔥🔥, die keinem der Themen oben zugeordnet sind._", ""]
+            + _fold(f"{len(rows)} {'Fund' if len(rows) == 1 else 'Funde'} anzeigen", lines))
+
+
 def _week_line(signals: int, known: int) -> str:
     """'**Diese Woche:** keine neuen Trendsignale; Schwerpunkt Weiterentwicklung bestehender Trends (6 Entwicklungen).'"""
     dev = f"{known} Entwicklung{'en' if known != 1 else ''} in bestehenden Radartrends"
@@ -963,18 +946,25 @@ def _week_line(signals: int, known: int) -> str:
 
 
 def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Settings, trends: list[dict],
-                    runs: list[dict], now: datetime, self_check: list[tuple[str, str]]) -> tuple[str, str]:
+                    runs: list[dict], now: datetime, self_check: list[tuple[str, str]],
+                    store: Store | None = None) -> tuple[str, str]:
+    """The weekly report (user decision 2026-11-30: Trend Scouting and Quellenscanning in one report):
+    1 Executive Summary · 2 Trends und Entwicklungen · 3 Neue Veröffentlichungen aus dem Quellenportfolio
+    · 4 Prompts für Perplexity · 5 Buzzwords · 6 Quellenverzeichnis · Anhang (Suchprotokoll, Scanabdeckung)."""
     names = {t["id"]: t["name"] for t in trends}
     n_rel = len(sel.relevant)
+    pubs = sorted((r for r in sel.relevant if sel.is_publication(r)), key=_importance)
+    hot_pubs = [r for r in pubs if r["radar"]["novelty"] == HOT]                    # 🔥🔥🔥
     by_area = Counter(a for r in sel.relevant for a in r["radar"]["areas"])
     topics = (syn or {}).get("topics", [])
     signals = [t for t in topics if t["relation"] in SIGNALS]
     known = [t for t in topics if t["relation"] not in SIGNALS]
     deepen = sum(bool(t["deepen"].strip()) for t in topics)
-    n_hot = sum(topic_novelty(t, sel) == HOT for t in topics)
-    glance = (f"**Auf einen Blick:** {n_rel} relevante Funde"
-              + (f" · {_signals_text(len(signals))} · {n_hot} Hot {'Topic' if n_hot == 1 else 'Topics'} (🔥🔥🔥)"
-                 f" · {deepen} zum Vertiefen" if syn else "") + " · "
+    hot = [t for t in signals + known if topic_novelty(t, sel) == HOT]              # report order, 🔥🔥🔥 only
+    glance = (f"**Auf einen Blick:** {n_rel} relevante Funde · {_pubs_text(len(pubs))}"
+              + (f" · {_signals_text(len(signals))} · {len(hot)} Hot {'Topic' if len(hot) == 1 else 'Topics'}"
+                 f" (🔥🔥🔥) · {deepen} zum Vertiefen" if syn else "")
+              + f" · {len(hot_pubs)} {'Hot Publikation' if len(hot_pubs) == 1 else 'Hot Publikationen'} (🔥🔥🔥) · "
               + " · ".join(f"{AREAS[a]} {by_area.get(a, 0)}" for a in AREAS))
     md = _header("scouting", sel, now)
     md += ["## 1. Executive Summary", ""]
@@ -1003,19 +993,28 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
                 md += ["_Entwicklung in oder Bezug zu einem Radartrend; 🌿 Teiltrend eines Radartrends · "
                        "🌳 Obertrend, verbindet mehrere Radartrends._", ""]
             md += [line for t in known for line in _topic(t, sel, names)]
-
-    hot = [t for t in signals + known if topic_novelty(t, sel) == HOT]      # report order, 🔥🔥🔥 only
     if syn:
-        md += _prompt_section("## 3. Hot Topics – Prompts für Perplexity",
-                              [(_md(t["title"]), perplexity_prompt(t, sel, names)) for t in hot],
-                              "Themen mit 🔥🔥🔥 (möglicherweise bedeutende Veränderung). Prompt kopieren, Zweck "
-                              "markieren (Deep Dive, Trend News oder Blogbeitrag) und in Perplexity einfügen.",
-                              "_Im Zeitraum kein Thema mit 🔥🔥🔥 – keine Prompts._")
-    else:
-        md += ["## 3. Hot Topics – Prompts für Perplexity", "", _missing(problem) if n_rel else "_Keine._", ""]
+        md += _notable(notable_rest(syn, sel), sel, names)
 
-    k = 4
-    md += [f"## {k}. Neue Buzzwords und Begriffe", ""]
+    md += [f"## 3. Neue Veröffentlichungen aus dem Quellenportfolio ({len(pubs)})", ""]
+    md += _publication_cards(pubs, hot_pubs, sel, names)
+
+    md += ["## 4. Prompts für Perplexity", "",
+           "_Für jedes Thema und jede Veröffentlichung mit 🔥🔥🔥 (möglicherweise bedeutende Veränderung): "
+           "Prompt kopieren, Zweck markieren und in Perplexity einfügen._", ""]
+    if syn:
+        md += _prompt_section(f"### Hot Topics ({len(hot)})",
+                              [(_md(t["title"]), perplexity_prompt(t, sel, names)) for t in hot],
+                              "Zweck: Deep Dive, Trend News oder Blogbeitrag.",
+                              "_Im Zeitraum kein Thema mit 🔥🔥🔥._")
+    else:
+        md += ["### Hot Topics", "", _missing(problem) if n_rel else "_Keine._", ""]
+    md += _prompt_section(f"### Hot Publikationen ({len(hot_pubs)})",
+                          [(f"[{sel.refs[r['item_id']]}] {_md(r['title'])}", scanning_prompt(r, sel, names))
+                           for r in hot_pubs],
+                          "Zweck: Deep Dive oder Lesetipp.", "_Im Zeitraum keine Veröffentlichung mit 🔥🔥🔥._")
+
+    md += ["## 5. Neue Buzzwords und Begriffe", ""]
     if syn and syn["buzzwords"]:
         md += ["| Begriff | Erklärung | Quellen |", "|---|---|---|"]
         md += [f"| {_md(b['term'])} | {_md(b['explanation'])} | {_cites(b['refs'], sel)} |" for b in syn["buzzwords"]]
@@ -1023,7 +1022,7 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
         md.append(_missing(problem) if (n_rel and not syn) else "_Keine neuen Begriffe im Zeitraum._")
     md += [""]
 
-    md += [f"## {k + 1}. Quellenverzeichnis", ""]
+    md += ["## 6. Quellenverzeichnis", ""]
     if sel.relevant:
         md += _fold(f"{n_rel} nummerierte Quellen anzeigen",
                     [f"{sel.refs[r['item_id']]}. {_title(r)} – {_md(r['publisher'] or r['source_name'])}, "
@@ -1033,19 +1032,43 @@ def render_scouting(sel: Selection, syn: dict | None, problem: str, settings: Se
 
     checks = _source_log(runs, "scouting")
     dropped = sum((run["report"] or {}).get("web_dropped", 0) for run in runs)
-    facts = (f"{n_rel} relevante von {len(sel.rows)} gesammelten Funden; {len(sel.waiting)} noch nicht "
-             f"eingeordnet; Scans im Zeitraum: {len(runs)}.")
+    updates = sum(r["radar"]["is_update"] for r in pubs)
+    facts = (f"{n_rel} relevante von {len(sel.rows)} gesammelten Funden, davon {len(pubs)} Veröffentlichungen aus "
+             f"dem Quellenportfolio ({updates} neue Ausgaben/Versionen); {len(sel.waiting)} noch nicht eingeordnet; "
+             f"Scans im Zeitraum: {len(runs)}.")
     log = ["#### Suchprotokoll", "",
-           f"- Geprüfte Quellen und Suchanfragen: {len(checks)}; verworfene Treffer außerhalb der "
+           f"- Geprüfte Nachrichtenquellen und Suchanfragen: {len(checks)}; verworfene Treffer außerhalb der "
            f"Qualitätsquellen: {dropped}."]
+    top = dropped_sites(runs)
+    if top:
+        log.append("- Häufigste verworfene Seiten (Kandidaten für die Liste der Qualitätsseiten): "
+                   + ", ".join(f"{_md(site)} ({n})" for site, n in top) + ".")
     errors = [f"{name}: {c['problems'][-1]}" for (_, name), c in checks.items() if c["ok"] == 0]
     log += [f"- Nicht erreichbar: {_md(e)}" for e in errors]
     log.append("- Selbstprüfung auf übersehene Entwicklungen, zusätzliche Suchen: "
                + ("; ".join(f"{_md(label.split(': ', 1)[-1])}: „{_md(q)}“" for label, q in self_check)
                   if self_check else "keine nötig oder nicht verfügbar") + ".")
-    md += _appendix("scouting", settings, trends, facts, log + [""], _waiting_gap(sel) + _standard_gaps("scouting"))
+    cover, cov_gaps = _coverage(settings, sel, runs, store)
+    md += _appendix("scouting", settings, trends, facts, log + [""] + cover,
+                    cov_gaps + _waiting_gap(sel) + _standard_gaps("scouting"))
     summary = _plain(syn["executive_summary"] if syn else "") + "\n\n" + _plain(glance.replace("**", ""))
     return "\n".join(md) + "\n", summary.strip()
+
+
+def _pubs_text(n: int) -> str:
+    return f"{n} neue {'Veröffentlichung' if n == 1 else 'Veröffentlichungen'} aus dem Quellenportfolio"
+
+
+DROPPED_SHOWN = 15
+
+
+def dropped_sites(runs: list[dict], limit: int = DROPPED_SHOWN) -> list[tuple[str, int]]:
+    """The sites whose web results were dropped most often in these runs (most first): shows the team
+    what the quality filter takes away (user decision 2026-11-30)."""
+    total: Counter = Counter()
+    for run in runs:
+        total.update((run["report"] or {}).get("web_dropped_sites") or {})
+    return sorted(total.items(), key=lambda x: (-x[1], x[0]))[:limit]
 
 
 def _waiting_gap(sel: Selection) -> list[str]:
@@ -1054,16 +1077,11 @@ def _waiting_gap(sel: Selection) -> list[str]:
 
 
 def _standard_gaps(mode: str) -> list[str]:
-    if mode == "scanning":
-        return ["Feeds zeigen nur ihre neuesten Einträge; erfasst ist, was die täglichen Scans im Zeitraum gesehen "
-                "haben. Bewertet werden Titel und Teaser/Abstract, nicht der Volltext.",
-                "Nachrichtenportale des Quellenportfolios stehen nicht in diesem Bericht, sondern im wöchentlichen "
-                "Trend Scouting."]
-    return ["Grundlage sind die Nachrichtenportale des Quellenportfolios (tägliche Feeds, Hacker News, Hugging Face "
-            "Daily Papers) und die freie Websuche. "
-            "Die Websuche nutzt Bing News (Qualitätsquellen, letzte 7 Tage je Anfrage); "
-            "Fachdatenbanken, Paywall-Inhalte und nicht englisch-/deutschsprachige Quellen sind nur begrenzt erfasst. "
-            "Bewertet werden Titel und Teaser, nicht der Volltext."]
+    return ["Grundlage sind die Quellen des Quellenportfolios (tägliche Feeds und beobachtete Seiten) und die "
+            "freie Websuche. Die Websuche nutzt Bing News (Qualitätsquellen, letzte 7 Tage je Anfrage); "
+            "Fachdatenbanken, Paywall-Inhalte und nicht englisch-/deutschsprachige Quellen sind nur begrenzt erfasst.",
+            "Feeds zeigen nur ihre neuesten Einträge; erfasst ist, was die täglichen Scans im Zeitraum gesehen haben. "
+            "Bewertet werden Titel und Teaser/Abstract, nicht der Volltext."]
 
 
 def _plain(text: str) -> str:
@@ -1107,23 +1125,24 @@ def build_report(settings: Settings, store: Store, mode: str, start: date, end: 
     if began := collection_start(store):
         if start < began <= end:
             start, since = began, began
+    if mode != "scouting":
+        raise ValueError(SCANNING_MERGED)
     sel = select(store, settings, mode, start, end)
     sel.since = since
     runs = store.runs_between(*period_bounds(start, end))
     if analyzer is None:
         analyzer = GeminiAnalyzer(settings.gemini_api_key, settings.gemini_model, timeout_s=SYNTHESIS_TIMEOUT_S)
     syn, problem = synthesize(analyzer, mode, sel, trends)
-    if mode == "scanning":
-        md, summary = render_scanning(sel, syn, problem, settings, trends, runs, now, store)
-    else:
-        md, summary = render_scouting(sel, syn, problem, settings, trends, runs, now, self_check or [])
+    md, summary = render_scouting(sel, syn, problem, settings, trends, runs, now, self_check or [], store)
+    pubs = [r for r in sel.relevant if sel.is_publication(r)]
+    topics = (syn or {}).get("topics", [])
     counts = {"rows": len(sel.rows), "relevant": len(sel.relevant), "waiting": len(sel.waiting), "scans": len(runs),
-              "signals": (sum(t["relation"] in SIGNALS for t in syn["topics"]) if syn and mode == "scouting"
-                          else sum(r["radar"]["relation"] in SIGNALS for r in sel.relevant)),
-              "updates": sum(r["radar"]["is_update"] for r in sel.relevant),
-              "deepen": sum(bool(t["deepen"].strip()) for t in (syn or {}).get("topics", [])),
-              "hot": (sum(r["radar"]["novelty"] == HOT for r in sel.relevant) if mode == "scanning"
-                      else sum(topic_novelty(t, sel) == HOT for t in (syn or {}).get("topics", [])))}
+              "signals": sum(t["relation"] in SIGNALS for t in topics),
+              "publications": len(pubs), "updates": sum(r["radar"]["is_update"] for r in pubs),
+              "deepen": sum(bool(t["deepen"].strip()) for t in topics),
+              "hot_topics": sum(topic_novelty(t, sel) == HOT for t in topics),
+              "hot_publications": sum(r["radar"]["novelty"] == HOT for r in pubs)}
+    counts["hot"] = counts["hot_topics"] + counts["hot_publications"]
     return Report(mode, start, end, md, finding_csv(sel.rows, names, sel.refs), summary, counts,
                   problem if sel.relevant and not syn else "",
                   gemini_temporary=temporary(problem) if sel.relevant and not syn else False)
@@ -1199,14 +1218,15 @@ class SearchHit:
     snippets: list[str]           # up to three matching lines, plain text
 
 
-def search_reports(directory: Path, mode: str, query: str, max_snippets: int = 3) -> list[SearchHit]:
-    """Reports of this function that mention `query` (case-insensitive), newest first."""
+def search_reports(directory: Path, mode: str | None, query: str, max_snippets: int = 3) -> list[SearchHit]:
+    """Reports of this function (None: all reports, also older Quellenscanning ones) that mention `query`
+    (case-insensitive), newest first."""
     q = query.strip().lower()
     if len(q) < 2:
         return []
     hits = []
     for path in list_reports(directory):
-        if not path.name.startswith(PREFIXES[mode]):
+        if mode and not path.name.startswith(PREFIXES[mode]):
             continue
         lines = [_snippet(l, q) for l in path.read_text(encoding="utf-8").splitlines() if q in l.lower()]
         lines = [l for l in lines if l]
@@ -1247,10 +1267,8 @@ def email_report(settings: Settings, report: Report, when: datetime | None = Non
     app_url = shared_app_url(settings.app_url)
     html_name, csv_name = f"{report.filename}.html", f"Fundliste_{report.filename}.csv"
     msg = EmailMessage()
-    msg["Subject"] = (f"TrendScan: {TITLES[report.mode]} {report.end:%d.%m.%Y} – " + (
-        f"{c['relevant']} neue relevante Veröffentlichungen, {c.get('hot', 0)} Hot "
-        + ("Publikation" if c.get("hot", 0) == 1 else "Publikationen")
-        if report.mode == "scanning" else f"{c['relevant']} relevante Funde, {c.get('hot', 0)} Hot Topics"))
+    msg["Subject"] = (f"TrendScan: {TITLES[report.mode]} {report.end:%d.%m.%Y} – {c['relevant']} relevante Funde, "
+                      f"{_pubs_text(c.get('publications', 0))}, {c.get('hot', 0)} Hot Topics/Publikationen")
     msg["From"] = settings.email_from
     msg["To"] = ", ".join(settings.email_to) or "undisclosed-recipients:;"
     msg["Date"] = formatdate(when.timestamp(), localtime=True)

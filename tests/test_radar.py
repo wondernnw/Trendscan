@@ -251,6 +251,7 @@ def test_bing_keeps_every_recent_result_from_quality_sites(monkeypatch):
                 ("Old", "https%3a%2f%2fwww.reuters.com%2fold", NOW - timedelta(days=30), "Reuters")]
     res = REAL_BING("q", "QC", ["reuters.com"], get=lambda *a, **k: FakeResp(bing_rss(*entries)))
     assert res.total == 10 and res.dropped == 1 and len(res.items) == 8          # no cap
+    assert res.dropped_sites == {"all-ai.example": 1}                          # which site, for the team
     assert res.items[0].url == "https://www.reuters.com/tech/0" and res.items[0].channel == "web"
 
 
@@ -457,3 +458,28 @@ def test_english_texts_are_translated_and_kept_when_translation_fails():
     kept = {"a": {"what_is_new": english}}
     assert to_german(Translator(fail=GeminiUnavailable("503")), kept) == 0 and kept["a"]["what_is_new"] == english
     assert to_german(Translator(), {"b": {"what_is_new": "Neu."}}) == 0        # nothing English: no request
+
+
+def test_every_source_of_the_portfolio_counts_as_quality_site(tmp_path):
+    import yaml
+    from trendscan.config import Settings, quality_sites
+    (tmp_path / "sources.yaml").write_text(yaml.safe_dump({
+        "web_search": {"quality_domains": ["reuters.com", "infoq.com"]},
+        "sources": [{"id": "boe", "list_no": "14", "name": "BoE", "url": "https://www.bankofengland.co.uk/research"},
+                    {"id": "iq", "list_no": "26", "name": "InfoQ", "url": "https://feed.infoq.com/"},
+                    {"id": "ia", "list_no": "9", "name": "Import AI", "url": "https://importai.substack.com/"},
+                    {"id": "extra", "name": "Extra feed", "url": "https://extra.example/rss"}]}))
+    s = Settings(sources_file=tmp_path / "sources.yaml", source_list_file=tmp_path / "missing.md")
+    sites, added = quality_sites(s)
+    assert added == ["bankofengland.co.uk", "importai.substack.com"]    # feed.infoq.com is infoq.com: listed
+    assert sites == ["reuters.com", "infoq.com"] + added                 # a feed outside the portfolio is not
+    assert discovery.is_quality("https://importai.substack.com/p/x", sites)
+    assert not discovery.is_quality("https://other.substack.com/p/x", sites)   # only that newsletter
+
+
+def test_report_names_the_most_dropped_sites():
+    from trendscan.report import dropped_sites
+    runs = [{"report": {"web_dropped_sites": {"prnewswire.com": 3, "forbes.com": 1}}},
+            {"report": {"web_dropped_sites": {"forbes.com": 4}}}, {"report": None}, {"report": {}}]
+    assert dropped_sites(runs) == [("forbes.com", 5), ("prnewswire.com", 3)]
+    assert dropped_sites(runs, limit=1) == [("forbes.com", 5)]

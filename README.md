@@ -1,15 +1,20 @@
 # TrendScan
 
-Tool of the Technology Trend & Innovation Management team for two functions:
+Tool of the Technology Trend & Innovation Management team. Since 30.11.2026 **one weekly report**
+covers both former functions (Trend Scouting and the monthly Quellenscanning):
 
-| | **Quellenscanning** (source scanning) | **Trend Scouting** |
-|---|---|---|
-| Question | Is there anything relevant and new in our selected sources? | Which new technology trends and signals are out there? |
-| Where | The rarely publishing sources of the team's list `reference/Quellenportfolio.md` (29 sources since 28.11.2026; the split is set in `config/sources.yaml`): reports, radars, journals, institutions, e.g. BIS Innovation Hub, Bank of England FinTech, ECB Working Papers; feeds and watched overview pages; 6 sources cannot be read automatically and are listed as "manuell prüfen"; no free web search | The news portals of the source portfolio (MIT TR, IEEE Spectrum, heise, Hacker News, Hugging Face Daily Papers, Import AI, The Batch, Finextra, Google Threat Intelligence blog, InfoQ), free web search in the five areas (Bing News per area, per radar trend and open queries; only quality sites) |
-| Looks for | New publications, **new versions and substantial updates** of studies, reports and radars | Breakthroughs, research, start-ups, open source, new applications, adoption |
-| Report | `Quellenscanning_<Stichtag>.md`: Kurzüberblick · Neue relevante Veröffentlichungen (one list, each once as a folded card, most important first, with why it is interesting and its radar relation incl. possible trend signals) · **Hot Publikationen – Prompts für Perplexity** (every publication with 🔥🔥🔥 gets a finished prompt; the user marks Deep Dive or Lesetipp) · Anhang with the Scanabdeckung (reachable, check by hand, long quiet) | `Trend_Scouting_<Stichtag>.md`: Executive Summary (starting with the result of the week) · Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends; 🔥🔥🔥 marks hot topics) · **Hot Topics – Prompts für Perplexity** (every topic with 🔥🔥🔥 gets a finished prompt; the user marks Deep Dive, Trend News or Blogbeitrag) · Buzzwords · Quellenverzeichnis |
-| Schedule | 1st of the month, 12:00 | Fridays 12:00 (with a self-check for missed developments) |
-| Report period | from the day after the last Quellenscanning report up to the day it is written | from the day after the last Trend Scouting report up to the day it is written |
+| | |
+|---|---|
+| Questions | Which new technology trends and signals are out there? Is there anything new in our selected sources? |
+| Where | **Publication sources** = the team's list `reference/Quellenportfolio.md` (22 scanning sources since 30.11.2026: reports, radars, journals, institutions, e.g. BIS Innovation Hub, Bank of England FinTech, ECB Working Papers; feeds and watched overview pages; some are listed as "manuell prüfen"; `mode: scanning` in `config/sources.yaml`); **news sources** only in `config/sources.yaml` (`mode: scouting`, shown with "+": MIT TR, IEEE Spectrum, heise, Hacker News, Hugging Face Daily Papers, Import AI, The Batch, and the news of Finextra, Google Threat Intelligence and InfoQ, whose reports are in the list); plus the **free web search** in the five areas (Bing News per area, per radar trend and open queries; only quality sites: the `quality_domains` of `config/sources.yaml`, which include the sites of the news sources, plus every source of the list; the most dropped sites are named in the search log) |
+| Looks for | Breakthroughs, research, start-ups, open source, new applications, adoption; new publications, **new versions and substantial updates** of studies, reports and radars |
+| Report | `Trend_Scouting_<Stichtag>.md`: 1 Executive Summary (starting with the result of the week) · 2 Trends und Entwicklungen (each topic once as a card: first possible trend signals, then developments in known radar trends; 🔥🔥🔥 marks hot topics; then Weitere bemerkenswerte Funde: 🔥🔥🔥 news no topic cites) · 3 **Neue Veröffentlichungen aus dem Quellenportfolio** (each once as a folded card, most important first, with why it is interesting and its radar relation) · 4 **Prompts für Perplexity** (every hot topic: Deep Dive, Trend News or Blogbeitrag; every hot publication: Deep Dive or Lesetipp) · 5 Buzzwords · 6 Quellenverzeichnis · Anhang with search log and Scanabdeckung (reachable, check by hand, long quiet) |
+| Schedule | weekly (default Fridays 12:00), with a self-check for missed developments |
+| Report period | from the day after the last weekly report up to the day it is written |
+
+Older `Quellenscanning_<Stichtag>.md` reports stay readable in the app (marked "monthly, old"). The
+command `python -m trendscan scanning` only says that the Quellenscanning is part of the weekly report;
+`python -m trendscan schedule setup` removes the old monthly schedule.
 
 > **Gemini overloaded at report time?** A scheduled report whose Gemini parts failed because Gemini was briefly overloaded (HTTP 5xx, network) is written again after 30 and, if needed, another 60 minutes, and only then saved and emailed. A quota limit or a rejected key does not wait. Reports created by hand in the app never wait. Keep the Mac on until about 13:45.
 
@@ -29,11 +34,11 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   interessant" (assessment); maturity (Forschung · Ankündigung · Pilot · produktiv); vendor claims;
   new version/update; relevance for financial markets and central banks (hoch/mittel/gering/unklar).
 * **Report layout**: main part for the team, one piece of information per line, citations [n] link to
-  the source. Quellenscanning: every relevant publication once with "Warum interessant" and the radar
-  relation, all in one list of folded cards (title line visible; 🌱 neues Signal, 🌿 Teiltrend, 🌳 Obertrend,
+  the source. Section 3: every relevant publication of the portfolio once with "Warum interessant" and the
+  radar relation, all in one list of folded cards (title line visible; 🌱 neues Signal, 🌿 Teiltrend, 🌳 Obertrend,
   🔥🔥🔥 hot). The Perplexity prompts are built by TrendScan from the stored findings (no Gemini), only with
   public sources, facts from them and radar trend names; they are not in the email (user decision
-  2026-11-28). Lesetipp and Trend News were dropped the same day. Trend Scouting: the same
+  2026-11-28). Lesetipp and Trend News were dropped the same day. Section 2: the same
   logic, each topic once as a card (Was ist passiert · Warum wichtig · Bezug zum Trend · Umsetzungsstand ·
   Relevanz · Vertiefen as a concrete question where worth it), grouped as "Mögliche Trendsignale – zur
   Diskussion im Team" (only really new topics, 🌱) and "Entwicklungen in bestehenden Radartrends" (incl.
@@ -54,12 +59,12 @@ Cybersecurity**. `reference/Trend_Radar.md` is the reference for classification,
   reference list (or `cadence:` in sources.yaml) is used in the report: rare sources without news are
   "erwartbar ruhig", and a source quiet far beyond its cadence (e.g. a daily source for 14 days, a
   monthly one for 75) is flagged in the scan coverage, usually a changed website layout.
-* **Split of the source portfolio**: news streams (daily portals, blogs, daily papers) belong to the
-  weekly Trend Scouting, rarely publishing sources (reports, radars, journals, institutions) to the
-  monthly Quellenscanning; one daily collection serves both. Sources with news and big reports have
-  two entries with the same `list_entry`: the news in scouting, the reports in scanning (Finextra Research,
-  Google M-Trends, InfoQ Trends Reports). The scanning report names the news
-  portals in its technical appendix, so every entry of the portfolio is accounted for.
+* **Split of the source portfolio**: news streams (daily portals, blogs, daily papers; `mode: scouting`)
+  feed section 2 of the weekly report, rarely publishing sources (reports, radars, journals,
+  institutions; `mode: scanning`) its section 3; one daily collection serves both. Sources with news and
+  big reports have two entries with the same `list_entry`: the news in scouting, the reports in scanning
+  (Finextra Research, Google M-Trends, InfoQ Trends Reports). The Scanabdeckung in the appendix names the
+  news portals too, so every entry of the portfolio is accounted for.
 * **Old findings**: findings TrendScan found more than 2 years ago are deleted after each daily
   collection (`TRENDSCAN_KEEP_FINDINGS_DAYS`, default 730; 0 = keep forever). The reports and their
   finding lists (.csv, all findings of the period) keep them. The known links of watched pages stay,
@@ -100,14 +105,14 @@ matching lines) and opens it. Reports are kept in one folder per year: `data/rep
 confirmation dialog asks first). The report and its finding list are deleted; the findings stay in
 TrendScan, so the report can be created again for the same period.
 Below, the **findings**, filtered by period (default: last 7 days), area or text. No period reaches back before the first collection: older entries are only what the feeds still listed that day, so they are not shown ("📅 … TrendScan started collecting on …"). Reports follow the same rule: a report period never starts before the first collection; the header then says "Zeitraum 21.11.2026 – … (TrendScan sammelt seit 21.11.2026)".
-Every tab uses the same card as the Quellenscanning report: Quelle (publisher, date), Art, Worum es
+Every tab uses the same card as section 3 of the report: Quelle (publisher, date), Art, Worum es
 geht; then **🤖 Gemini's classification**: Sektoren, Bezug zum Trend (trend names as "Name (ID)"),
 Neuheitsgrad (🔥 1–3, explained), Warum interessant, Umsetzungsstand, Quellentyp, Branchen-Relevanz. The report
 adds "Vertiefen" where worth it. **🗞 Recent findings**: the relevant findings, newest first.
 **🗂 All**: everything collected, also rated not relevant or not yet classified; toggle buttons with
 counts switch groups on and off. **🔗 By radar trend**: the relevant findings by radar trend, only
 trends with findings from at least two different publishers (new patterns outside the radar are not
-detected automatically). Quellenscanning also has **📚 By source**. Creating a report by hand is the exception
+detected automatically). **📚 By source**: the relevant findings by source of the portfolio. Creating a report by hand is the exception
 (a special period, or repeating a failed report): "Create a report for a special period" under the
 report. Schedules are set in the sidebar (⏰ Schedules).
 
@@ -115,11 +120,10 @@ report. Schedules are set in the sidebar (⏰ Schedules).
 
 ```bash
 streamlit run app.py                              # the app: latest report, older reports, findings
-python -m trendscan scan                          # collect now for both functions (no email)
-python -m trendscan scanning [--from 2026-11-01 --to 2026-11-30] [--no-email]
-python -m trendscan scouting [--from … --to …] [--no-email] [--collect auto|always|never]
-python -m trendscan report --mode scanning|scouting [--from … --to …] [--email]   # report only, no collection
-python -m trendscan schedule setup                # daily collection 09:00, scouting Fri 12:00, scanning 1st 12:00
+python -m trendscan scan                          # collect now from all sources (no email)
+python -m trendscan scouting [--from … --to …] [--no-email] [--collect auto|always|never]   # the weekly report
+python -m trendscan report [--from … --to …] [--email]   # the weekly report only, no collection
+python -m trendscan schedule setup                # daily collection 09:00, weekly report Fri 12:00
 python -m trendscan schedule status
 ```
 
@@ -152,16 +156,16 @@ python -m pytest -v         # offline tests (fake feeds + fake Gemini)
 ## Scheduled scans
 
 ```bash
-python -m trendscan schedule setup                                  # all three jobs with the default times
+python -m trendscan schedule setup                                  # both jobs with the default times
 python -m trendscan schedule install --job collect --time 09:00     # daily collection (no email)
-python -m trendscan schedule install --job scouting --time 12:00    # Trend Scouting, Fridays
-python -m trendscan schedule install --job scanning --time 12:00    # Quellenscanning, 1st of the month
+python -m trendscan schedule install --job scouting --time 12:00    # the weekly report, Fridays
 python -m trendscan schedule status
 python -m trendscan schedule remove --job scouting
 ```
 
 The same can be done in the app: sidebar → "⏰ Schedules" (time per job, Save / Turn off).
-Jobs: `local.trendscan.scan` (daily collection), `local.trendscan.scouting`, `local.trendscan.scanning`.
+Jobs: `local.trendscan.scan` (daily collection), `local.trendscan.scouting` (weekly report). The monthly
+`local.trendscan.scanning` is retired; `schedule setup` removes it.
 The schedule always runs the project's `.venv/bin/python`, however it was set.
 On macOS, `install` registers a launchd job (`~/Library/LaunchAgents/local.trendscan.scan.plist`)
 that runs `python -m trendscan scan --scheduled`. If the Mac was asleep at that time, the scan runs

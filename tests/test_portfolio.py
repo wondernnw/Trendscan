@@ -95,13 +95,13 @@ def test_additions_join_the_reference_entries(portfolio):
     assert entries[-1]["addition"] and entries[-1]["cadence"] == "yearly"
 
 
-def test_scanning_report_uses_cadence_priority_and_manual_sources(portfolio):
+def test_weekly_report_lists_publications_with_cadence_priority_and_manual_sources(portfolio):
     settings, store = portfolio
     writer = Writer()
-    md = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=writer, now=NOW).markdown
+    md = build_report(settings, store, "scouting", date(2026, 11, 1), date(2026, 11, 30), analyzer=writer, now=NOW).markdown
     main = md.split("Technischer Anhang")[0]
-    # every relevant publication is listed and assessed, single papers of Vertiefung sources too
-    part = main.split("## 2. Neue relevante Veröffentlichungen")[1].split("## 3.")[0]
+    # every relevant publication is listed, single papers of Vertiefung sources too
+    part = main.split("## 3. Neue Veröffentlichungen aus dem Quellenportfolio")[1].split("## 4.")[0]
     assert "Issue 11, 2026" in part and "Single paper" in part
     assert "Single paper" in writer.prompts[0] and "Issue 11, 2026" in writer.prompts[0]
     # quiet sources are no longer listed in the main part
@@ -117,16 +117,17 @@ def test_a_source_quiet_far_beyond_its_cadence_is_flagged(portfolio):
     settings, store = portfolio
     with store._conn() as c:     # the daily news source last delivered something 40 days ago
         c.execute("UPDATE items SET first_seen='2026-10-20T00:00:00+00:00' WHERE source_id='news'")
-    md = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW).markdown
+    md = build_report(settings, store, "scouting", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW).markdown
     assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): 1 Daily News" in md
     assert "seit 41 Tagen nichts Neues (Takt: laufend/täglich)" in md.split("Technischer Anhang")[1]
 
 
-def test_hacker_news_counts_for_both_functions(portfolio):
+def test_hacker_news_is_in_the_weekly_report_once_as_news(portfolio):
     settings, store = portfolio
-    for mode in ("scanning", "scouting"):
-        titles = {r["title"] for r in select(store, settings, mode, date(2026, 11, 1), date(2026, 11, 30)).rows}
-        assert "HN story" in titles
+    sel = select(store, settings, "scouting", date(2026, 11, 1), date(2026, 11, 30))
+    [hn] = [r for r in sel.rows if r["title"] == "HN story"]          # mode "both": once, not a publication
+    assert not sel.is_publication(hn)
+    assert sel.is_publication(next(r for r in sel.rows if r["title"] == "Single paper"))
 
 
 def test_hugging_face_daily_papers_most_upvoted(monkeypatch):
@@ -170,7 +171,7 @@ def test_new_edition_sources_are_never_dropped():
     assert relation_text("related", [], {}) == "Bezug zu mehreren Themen (keine einzelne Trend-ID)"
 
 
-def test_news_streams_run_in_scouting_and_are_named_in_the_scanning_report(portfolio):
+def test_news_streams_are_trends_and_the_coverage_names_them(portfolio):
     settings, store = portfolio
     data = yaml.safe_load(settings.sources_file.read_text())
     for s in data["sources"]:
@@ -179,15 +180,12 @@ def test_news_streams_run_in_scouting_and_are_named_in_the_scanning_report(portf
     data["sources"].append({"id": "news-reports", "list_no": "1", "mode": "scanning", "name": "Daily News – Reports",
                             "type": "watch", "url": "https://news.example/reports", "link_pattern": "x"})
     settings.sources_file.write_text(yaml.safe_dump(data))
-    titles = {r["title"] for r in select(store, settings, "scouting", date(2026, 11, 1), date(2026, 11, 30)).rows}
-    assert "News one" in titles
-    md = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW).markdown
+    sel = select(store, settings, "scouting", date(2026, 11, 1), date(2026, 11, 30))
+    assert not sel.is_publication(next(r for r in sel.rows if r["title"] == "News one"))
+    md = build_report(settings, store, "scouting", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW).markdown
     main, appendix = md.split("Technischer Anhang")
-    assert "News one" not in main
-    assert "aus 2 von 6 Quellen" in main                  # 7 sources, 5 Blog is in Trend Scouting
-    assert ("Nachrichtenportale aus dem Quellenportfolio werden wöchentlich im Trend Scouting ausgewertet: 5 Blog. "
-            "Bei 1 Daily News – inkl. Security stehen hier nur die Berichte") in appendix
-    assert "| 5 | Blog | Kern | unregelmäßig | – | 0 (0) | 0 | 0 | ↪ Nachrichtenstrom, im Trend Scouting ausgewertet |" in appendix
+    assert "News one" not in main.split("## 3. Neue Veröffentlichungen aus dem Quellenportfolio")[1].split("## 4.")[0]
+    assert "| 5 | Blog | Kern | unregelmäßig | – | 0 (0) | 0 | 0 | ↪ Nachrichtenstrom, ausgewertet in Abschnitt 2 |" in appendix
 
 
 def test_findings_of_switched_off_sources_leave_reports_and_come_back():
@@ -245,12 +243,17 @@ def test_every_source_of_the_team_list_is_connected_and_nothing_else():
     sources = [s for s in yaml.safe_load((root / "config" / "sources.yaml").read_text())["sources"]
                if s.get("enabled", True)]
     numbered = number_sources(sources, entries)
-    assert len(entries) == 29
-    unknown = [s["id"] for s in numbered if s.get("list_entry") and not s["list_no"]]
+    assert len(entries) == 22                     # only the scanning sources since 30.11.2026
+    unknown = [s["id"] for s in numbered if s.get("list_entry") and not s.get("list_no")]
     assert not unknown, f"list_entry ohne Zeile in der Quellenliste: {unknown}"
-    missing = [e["name"] for e in entries if not any(s["list_no"] == e["list_no"] for s in numbered)]
+    missing = [e["name"] for e in entries if not any(s.get("list_no") == e["list_no"] for s in numbered)]
     assert not missing, f"Quellen der Liste ohne technische Anbindung: {missing}"
     modes = lambda name: {s.get("mode", "scanning") for s in numbered
-                          if s.get("list_entry") and s["list_no"] == next(e["list_no"] for e in entries if e["name"] == name)}
-    assert modes("Import AI – Jack Clark") == {"scouting"} and modes("Finextra") == {"scouting", "scanning"}
-    assert modes("EZB – Working Papers") == {"scanning"}
+                          if s.get("list_entry") and s.get("list_no") == next(e["list_no"] for e in entries if e["name"] == name)}
+    assert modes("Finextra") == {"scouting", "scanning"} and modes("EZB – Working Papers") == {"scanning"}
+    # the news sources are no longer in the list, but still read, and their sites stay quality sites
+    news = {s["id"]: s for s in sources if s.get("mode") == "scouting" and not s.get("list_entry")}
+    assert {"mit-tr", "ieee-spectrum"} <= set(news)
+    quality = yaml.safe_load((root / "config" / "sources.yaml").read_text())["web_search"]["quality_domains"]
+    assert {"technologyreview.com", "news.ycombinator.com", "huggingface.co", "importai.substack.com",
+            "deeplearning.ai", "cloudblog.withgoogle.com"} <= set(quality)

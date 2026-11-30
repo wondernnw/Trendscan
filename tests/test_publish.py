@@ -91,3 +91,21 @@ def test_the_app_download_contains_only_the_publishable_section_of_older_reports
     assert "Buzzwords" not in section and "## 2. Trends" not in section
     empty = "## 3. Trend News der Woche\n\n_Diese Woche kein Thema … – keine Trend News._\n"
     assert publication_section(empty, "scouting") is None and publication_section("# x", "scanning") is None
+
+
+def test_notable_findings_outside_every_topic_are_listed_only_hot_ones():
+    from trendscan.report import _notable, notable_rest
+    rows = [row(1, "Heise", novelty=2), row(2, "Reuters", novelty=3), row(3, "Heise", novelty=2),
+            row(4, "Wired", novelty=1), row(5, "FT", novelty=3), row(6, "The Verge", novelty=2)]
+    s = Selection("scouting", date(2026, 11, 21), date(2026, 11, 27), rows, rows, [])
+    s.refs = {r["item_id"]: n for n, r in enumerate(rows, 1)}
+    syn = {"executive_summary": "Wichtig ist [6].",
+           "topics": [topic("A", [2], facts="laut [3]", assessment="Siehe [4].")]}
+    rest = notable_rest(syn, s)
+    # 🔥🔥🔥 only (1 is 🔥🔥); cited by the topic (2) is out
+    assert [s.refs[r["item_id"]] for r in rest] == [5]
+    md = "\n".join(_notable(rest, s, {"AIA": "KI-Agenten"}))
+    assert md.startswith("### Weitere bemerkenswerte Funde (1)") and "<summary>1 Fund anzeigen</summary>" in md
+    assert "- 🔥🔥🔥 [\\[5\\]](https://news.example/5) [Story 5](https://news.example/5) — FT" in md
+    assert "Fakt 5. _(Teiltrend von KI-Agenten (AIA))_" in md
+    assert _notable([], s, {}) == []

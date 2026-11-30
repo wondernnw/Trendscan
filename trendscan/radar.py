@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from . import discovery
 from .analysis import AnalysisFailed, GeminiAnalyzer, GeminiUnavailable
-from .config import Settings, load_sources, load_trends, load_web_search
+from .config import Settings, load_sources, load_trends, load_web_search, quality_sites
 from .documents import BlockedByRobots
 from .sources import Item, fetch_source
 from .storage import Store
@@ -392,6 +392,7 @@ class RadarReport:
     changed: int = 0
     duplicates: int = 0            # already known from another source or channel
     web_dropped: int = 0           # web results from sites outside the quality list
+    web_dropped_sites: dict[str, int] = field(default_factory=dict)   # which sites were dropped, how often
     watch_new: int = 0             # new publications on watched pages
     watch_updated: int = 0         # known publications whose page changed substantially
     gemini_calls: int = 0
@@ -506,7 +507,7 @@ def run_radar_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | 
     # 3) Web search (Trend Scouting): per technology area, per radar trend, open queries, Hacker News
     if "scouting" in modes:
         bing = web.get("bing") or {}
-        domains = web.get("quality_domains") or []
+        domains, _ = quality_sites(settings)          # quality_domains + the team's source portfolio
         if bing.get("enabled", True) and domains:
             queries = [] if queries_only else (
                 [(area, q) for area, qs in (bing.get("areas") or {}).items() for q in qs]
@@ -522,6 +523,8 @@ def run_radar_scan(settings: Settings, store: Store, analyzer: GeminiAnalyzer | 
                     note(name, "Websuche", "error", detail=f"{type(exc).__name__}: {exc}"[:200], mode="scouting")
                     continue
                 report.web_dropped += res.dropped
+                for site, n in res.dropped_sites.items():
+                    report.web_dropped_sites[site] = report.web_dropped_sites.get(site, 0) + n
                 note(name, "Websuche", "ok", res.total, keep(res.items), mode="scouting",
                      detail=f"{res.dropped} von {res.total} Treffern nicht aus Qualitätsquellen" if res.dropped else "")
         hn = web.get("hackernews") or {}

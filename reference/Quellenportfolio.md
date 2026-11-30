@@ -4,10 +4,6 @@
 
 | Quelle | Inhalt und Nutzen | Veröffentlichungsrhythmus | Zugang |
 |---|---|---|---|
-| MIT Technology Review | Technologische Durchbrüche, neue Technologietrends sowie wirtschaftliche und gesellschaftliche Auswirkungen | Laufend | Freemium |
-| IEEE Spectrum | Technisch fundierte Berichte zu KI, Robotik, Hardware und Engineering | Laufend | Teilweise kostenlos |
-| heise online | IT, Cybersecurity, Softwareentwicklung und technologische Entwicklungen im deutschen und europäischen Kontext | Mehrmals täglich | Freemium |
-| Hacker News – Y Combinator | Frühe Technologiesignale, Open Source, Forschung und technische Diskussionen | Laufend | Kostenlos |
 | BCG – Featured Insights and Perspectives | Branchenübergreifende Analysen und Umfragen zu KI, Digitalisierung, Risiko und Finanzinstituten; Signale zu Adoption und Markt | Laufend | Weitgehend kostenlos |
 
 ## 2. Data & AI
@@ -16,9 +12,6 @@
 |---|---|---|---|
 | Stanford HAI – AI Index | Datenbasierte Analysen zu KI-Fortschritt, Investitionen, Marktadoption und Auswirkungen | Jährlich; ergänzende Inhalte laufend | Kostenlos |
 | Epoch AI – Publications | Quantitative Analysen zu KI-Fortschritt, Rechenleistung, Skalierung und KI-Ökonomie | Unregelmäßig | Kostenlos |
-| Hugging Face – Daily Papers | Aktuelle Forschungspublikationen und frühe Signale aus der KI-Forschung | Täglich | Kostenlos |
-| Import AI – Jack Clark | Kommentierter Überblick über wichtige KI-Forschung, Sicherheit und Policy | Wöchentlich | Kostenlos |
-| The Batch – DeepLearning.AI | KI-News mit kurzer, verständlicher Einordnung | Wöchentlich | Kostenlos |
 | Journal of Machine Learning Research (JMLR) | Peer-reviewte Forschung zu Machine Learning, Methoden und theoretischen Grundlagen | Laufend | Open Access |
 | NeurIPS – Proceedings | Neue KI-Methoden, Forschungsergebnisse und Benchmarks | Jährlich | Kostenlos |
 
@@ -66,4 +59,4 @@
 
 ---
 
-*Stand: 21.11.2026 · 29 kuratierte Quellen bzw. Quellenfamilien. Die Veröffentlichungsrhythmen und Zugangsbedingungen entsprechen dem bereitgestellten Quellenportfolio und wurden nicht erneut überprüft.*
+*Stand: 30.11.2026 · 22 Quellen für das Quellenscanning (Abschnitt 3 des Wochenberichts). Die Nachrichtenquellen (MIT Technology Review, IEEE Spectrum, heise online, Hacker News, Hugging Face Daily Papers, Import AI, The Batch) stehen nicht mehr in dieser Liste; TrendScan liest sie weiter für Abschnitt 2. Bei Finextra, Google Threat Intelligence / Mandiant und InfoQ gehören die Berichte hierher, die Nachrichten in Abschnitt 2. Die Veröffentlichungsrhythmen und Zugangsbedingungen entsprechen dem bereitgestellten Quellenportfolio und wurden nicht erneut überprüft.*

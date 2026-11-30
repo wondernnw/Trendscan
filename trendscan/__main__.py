@@ -1,19 +1,18 @@
 """Command line for TrendScan.
 
     python -m trendscan scan [--scheduled]       collect for both functions now (the daily run; no email)
-    python -m trendscan scanning [--from D --to D] [--no-email] [--scheduled]
-                                                 Quellenscanning: collect, write Quellenscanning_<Stichtag>.md, email it
-                                                 (default period: the previous calendar month)
     python -m trendscan scouting [--from D --to D] [--no-email] [--scheduled]
-                                                 Trend Scouting: collect, self-check, write Trend_Scouting_<Stichtag>.md,
-                                                 email it (default period: the last 7 days)
+                                                 the weekly report (Trend Scouting + Quellenscanning): collect,
+                                                 self-check, write Trend_Scouting_<Stichtag>.md, email it
+                                                 (default period: from the day after the last report up to today)
+    python -m trendscan scanning                 only says that the Quellenscanning is part of the weekly report
     python -m trendscan schedule install --time 07:00 [--weekdays]
     python -m trendscan schedule status
     python -m trendscan schedule remove
     python -m trendscan history                  last scans and their results
     python -m trendscan digest [--preview]       email digest of what is new (test mode: saved to a file)
     python -m trendscan report [--from 2026-11-01] [--to 2026-11-30] [--all-a]
-                                                 scanning report + evidence log (.md) and finding list (.csv)
+                                                 the weekly report from what was collected (.md) and finding list (.csv)
 """
 
 from __future__ import annotations
@@ -149,10 +148,16 @@ def _period(args) -> tuple[date | None, date | None]:
 
 
 def cmd_function(args) -> int:
-    """Quellenscanning or Trend Scouting: collect, write the report, save and email it."""
+    """The weekly report: collect, write the report, save and email it. "scanning" only says that the
+    Quellenscanning is part of the weekly report since 30.11.2026 (an old monthly schedule ends quietly)."""
+    from .report import SCANNING_MERGED
     from .runs import run_function
     settings = load_settings()
     setup_logging(settings.gemini_api_key, settings.smtp_password)
+    if args.command == "scanning":
+        log.info(SCANNING_MERGED)
+        print(SCANNING_MERGED)
+        return EXIT_OK
     try:
         start, end = _period(args)
     except ValueError as exc:
@@ -222,7 +227,9 @@ def cmd_digest(args) -> int:
 
 
 def cmd_schedule(args) -> int:
-    if args.action == "setup":                  # all three jobs with the team's default times
+    if args.action == "setup":                  # both jobs with the team's default times
+        for job in schedule.remove_retired():
+            print(f"Removed the retired schedule: {job}")
         for job, d in schedule.DEFAULTS.items():
             try:
                 schedule.install(d["hour"], d["minute"], job=job, weekday=d.get("weekday"), day=d.get("day"))
@@ -287,7 +294,8 @@ def cmd_report(args) -> int:
     md_path, csv_path = save_report(report, settings.reports_dir)
     c = report.counts
     print(f"{report.start:%d.%m.%Y} – {report.end:%d.%m.%Y}: {c['relevant']} relevant of {c['rows']} findings, "
-          f"{c['signals']} trend signals, {c['updates']} updates, {c['waiting']} waiting, {c['scans']} scans.\n"
+          f"{c['publications']} portfolio publications, {c['signals']} trend signals, {c['waiting']} waiting, "
+          f"{c['scans']} scans.\n"
           f"Report:       {md_path}\nFinding list: {csv_path}")
     if report.synthesis_problem:
         print(f"Note: Gemini synthesis missing ({report.synthesis_problem}).")
@@ -324,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("schedule", help="manage the scheduled runs (macOS)")
     p.add_argument("action", choices=["setup", "install", "remove", "status"],
-                   help="setup = all three jobs: daily collection 09:00, scouting Friday 12:00, scanning 1st 12:00")
+                   help="setup = both jobs: daily collection 09:00, weekly report Friday 12:00")
     p.add_argument("--job", choices=list(schedule.JOBS), default="collect")
     p.add_argument("--time", default="07:00", help="local time, e.g. 07:00 (default)")
     p.add_argument("--weekdays", action="store_true", help="Monday to Friday only")
@@ -345,8 +353,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="write data/digests/preview.html only; nothing is remembered as reported")
     p.set_defaults(func=cmd_digest)
 
-    for name, what in (("scanning", "Quellenscanning (default period: previous month)"),
-                       ("scouting", "Trend Scouting (default period: last 7 days)")):
+    for name, what in (("scanning", "no longer a report of its own: part of the weekly report (scouting)"),
+                       ("scouting", "the weekly report (default period: since the last report)")):
         p = sub.add_parser(name, help=f"{what}: collect, write the report, save and email it")
         p.add_argument("--from", dest="start", help="first day, e.g. 2026-11-01")
         p.add_argument("--to", help="last day = Stichtag, e.g. 2026-11-30")
@@ -360,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         p.set_defaults(func=cmd_function)
 
     p = sub.add_parser("report", help="write a report from what was already collected (no new collection)")
-    p.add_argument("--mode", choices=["scanning", "scouting"], required=True)
+    p.add_argument("--mode", choices=["scouting"], default="scouting")
     p.add_argument("--from", dest="start", help="first day, e.g. 2026-11-01")
     p.add_argument("--to", help="last day = Stichtag, e.g. 2026-11-30")
     p.add_argument("--email", action="store_true", help="also email it")

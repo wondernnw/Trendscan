@@ -1,4 +1,4 @@
-"""The app (app.py) for the two functions: switch, tabs, cards, email link, reports tab. Headless test.
+"""The app (app.py): one weekly report since 30.11.2026, tabs, cards, email link, reports. Headless test.
 
 Run:  .venv/bin/python -m pytest tests/test_app_radar.py -v
 """
@@ -49,14 +49,18 @@ def tab_text(t) -> str:
     return " ".join(m.value for m in t.markdown) + " " + " ".join(c.value for c in t.caption)
 
 
-def test_scanning_shows_report_area_and_evidence_tabs(app_env):
+def test_one_weekly_report_area_and_the_findings_of_all_sources(app_env):
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
-    assert [t.label for t in at.tabs] == ["🗞 Recent findings (2)", "🗂 All (3)", "📚 By source",
+    assert not at.sidebar.radio                                             # no function switch any more
+    assert at.header[0].value == "🧭 Weekly report"
+    assert [t.label for t in at.tabs] == ["🗞 Recent findings (3)", "🗂 All (4)", "📚 By source",
                                           "🔗 By radar trend (0)"]
     assert next(s for s in at.selectbox if s.label == "Period").value == "Last 7 days"   # default view
-    assert any("No Quellenscanning report yet" in i.value for i in at.info)   # no report: explains the schedule
-    assert not any("Web sub four" in t for t in titles(at))                 # belongs to Trend Scouting
+    assert any("No weekly report yet" in i.value for i in at.info)          # no report: explains the schedule
+    assert any("Web sub four" in t for t in titles(at)) and any("Update two" in t for t in titles(at))
+    by_source = tab_text(tab(at, "📚"))
+    assert "Web sub four" not in by_source                                  # the web search is no source
     assert not [b for b in at.sidebar.button if b.label == "Collect now"]     # the schedules collect
     assert not [m for m in at.multiselect if m.label == "Relevance hoch/mittel"]   # filtered on ratings: gone
 
@@ -70,7 +74,6 @@ def test_a_product_announcement_card_shows_evidence_first_then_the_classificatio
         source_id="web", channel="web", title="Acme releases CodeAgent 2.0 with approval step",
         url="https://news.example/codeagent")
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
     assert not at.exception
     assert not any("trend signal" in t.label.lower() for t in at.tabs)      # no automated trend-signal view
     for t in (tab(at, "🗞 Recent findings"), tab(at, "🗂")):             # the same card in every tab
@@ -108,14 +111,6 @@ def test_evidence_across_sources_needs_two_publishers(app_env):
     assert "- **Worum es geht:**" in tab_text(box) and "**🤖 Gemini's classification**" in tab_text(box)
 
 
-def test_switch_to_scouting(app_env):
-    at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
-    assert [t.label for t in at.tabs] == ["🗞 Recent findings (1)", "🗂 All (1)",
-                                          "🔗 By radar trend (0)"]
-    assert any("Web sub four" in t for t in titles(at))
-
-
 def test_email_link_shows_one_finding(app_env):
     at = AppTest.from_file(APP, default_timeout=60)
     at.query_params["item"] = "feed:2"
@@ -129,8 +124,9 @@ def test_latest_report_is_shown_and_older_ones_can_be_picked(app_env):
     for day, body in (("2026-10-31", "# Oktober-Bericht"), ("2026-11-30", "# November-Bericht")):
         (settings.reports_dir / f"Quellenscanning_{day}.md").write_text(body, encoding="utf-8")
     at = AppTest.from_file(APP, default_timeout=60).run()
-    pick = next(s for s in at.selectbox if s.key == "pick_scanning")
-    assert pick.value.endswith("Quellenscanning_2026-11-30.md")             # latest first
+    pick = next(s for s in at.selectbox if s.key == "pick_scouting")
+    assert pick.value.endswith("Quellenscanning_2026-11-30.md")             # latest first; old reports stay readable
+    assert pick.format_func(pick.value) == "Stichtag 30.11.2026 · Quellenscanning (monthly, old) · latest"
     assert any(m.value == "# November-Bericht" for m in at.markdown)
     labels = lambda: [b.proto.label for b in at.get("download_button")]
     assert "⬇️ Report 30.11.2026 (.md)" in labels()
@@ -143,14 +139,14 @@ def test_special_period_report_can_be_created(app_env, monkeypatch):
     settings, store = app_env
     monkeypatch.setattr("trendscan.report.GeminiAnalyzer", lambda *a, **k: Writer())
     at = AppTest.from_file(APP, default_timeout=60).run()
-    assert not next(c for c in at.checkbox if c.key == "send_scanning").value     # exception: no email by default
-    next(b for b in at.button if b.key == "create_scanning").click().run()
+    assert not next(c for c in at.checkbox if c.key == "send_scouting").value     # exception: no email by default
+    next(b for b in at.button if b.key == "create_scouting").click().run()
     assert not at.exception
-    saved = list(settings.reports_dir.rglob("Quellenscanning_*.md"))
+    saved = list(settings.reports_dir.rglob("Trend_Scouting_*.md"))
     assert len(saved) == 1 and saved[0].parent.name == str(date.today().year)     # in the year folder
-    assert next(s for s in at.selectbox if s.key == "pick_scanning").value == str(saved[0])   # shown right away
-    assert any(c.key == "replace_scanning" for c in at.checkbox)            # asks before replacing
-    assert next(b for b in at.button if b.key == "create_scanning").disabled
+    assert next(s for s in at.selectbox if s.key == "pick_scouting").value == str(saved[0])   # shown right away
+    assert any(c.key == "replace_scouting" for c in at.checkbox)            # asks before replacing
+    assert next(b for b in at.button if b.key == "create_scouting").disabled
 
 
 def test_folded_report_sections_become_expanders(app_env):
@@ -160,7 +156,6 @@ def test_folded_report_sections_become_expanders(app_env):
         "# Bericht\n\n## 6. Quellenverzeichnis\n\n<details>\n<summary>2 nummerierte Quellen</summary>\n\n"
         "1. Erste Quelle\n2. Zweite Quelle\n\n</details>\n\n## 7. Lücken\n", encoding="utf-8")
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
     exp = next(e for e in at.expander if e.label == "2 nummerierte Quellen")
     assert any("Erste Quelle" in m.value for m in exp.markdown)
     assert not any("<details>" in m.value for m in at.markdown)
@@ -186,12 +181,11 @@ def test_year_then_report(app_env):
     settings, store = app_env
     write_reports(settings, ("2026-11-20", "# A"), ("2026-11-27", "# B"), ("2027-01-08", "# C"))
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
     year = next(s for s in at.selectbox if s.key == "year_scouting")
     assert year.options == ["2027", "2026"] and year.value == 2027
     assert any(m.value == "# C" for m in at.markdown)
     year.set_value(2026).run()
-    pick = next(s for s in at.selectbox if s.key == "pick_scanning" or s.key == "pick_scouting")
+    pick = next(s for s in at.selectbox if s.key == "pick_scouting" or s.key == "pick_scouting")
     assert pick.value.endswith("Trend_Scouting_2026-11-27.md") and len(pick.options) == 2
     assert any(m.value == "# B" for m in at.markdown)
 
@@ -201,7 +195,6 @@ def test_search_finds_reports_and_opens_one(app_env):
     write_reports(settings, ("2026-11-20", "# A\n\n- Tokenisation pilot at a bank [3]"),
                   ("2026-11-27", "# B\n\nNothing here"), ("2027-01-08", "# C\n\n- More **tokenisation** news"))
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
     next(t for t in at.text_input if t.key == "search_scouting").set_value("tokenisation").run()
     assert any("2 report(s) mention" in c.value for c in at.caption)
     assert any("Stichtag 20.11.2026" in m.value and "Tokenisation pilot at a bank" in m.value for m in at.markdown)
@@ -222,7 +215,6 @@ def test_admin_deletes_a_report_after_confirmation(app_env):
     csv = settings.reports_dir / "2027" / "Fundliste_Trend_Scouting_2027-01-08.csv"
     csv.write_text("x", encoding="utf-8")
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
     pick = next(s for s in at.sidebar.selectbox if s.key == "del_pick_scouting")
     assert pick.value.endswith("Trend_Scouting_2027-01-08.md")          # the report shown is preselected
     next(b for b in at.sidebar.button if b.key == "del_scouting").click().run()
@@ -275,17 +267,14 @@ def test_status_bar_shows_todays_collection_and_next_runs(app_env, monkeypatch):
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert at.metric[0].label == "Today's collection"                    # first thing on the page
     assert metrics(at)["Today's collection"] == "✅ Completed"
-    assert metrics(at)["New findings (last collection)"] == "4"          # Quellenscanning only, not the 47 in total
-    assert metrics(at)["Next Quellenscanning report"].startswith(("today", "tomorrow"))
+    assert metrics(at)["New findings (last collection)"] == "5"          # counted in the database, not the 47
+    assert metrics(at)["Next weekly report"].startswith(("today", "tomorrow"))
     text = captions(at)
     assert "Last successful run finished: today" in text and "Next: " in text
-    assert "3 of them classified by Gemini" in text
+    assert "4 of them classified by Gemini" in text
     assert "⏳ 1 waiting for Gemini" in text                              # counted now, not taken from the log
-    assert "⚠️ 1 source(s) or searches not reachable" in text            # this function's errors only
+    assert "⚠️ 2 source(s) or searches not reachable" in text            # manual is no error
     assert any(e.label == "ℹ️ How TrendScan works" for e in at.expander)
-    at.sidebar.radio[0].set_value("scouting").run()
-    assert metrics(at)["New findings (last collection)"] == "1"          # the web finding
-    assert "⏳" not in captions(at) and "⚠️ 1 source(s)" in captions(at)
 
 
 def replace_item(n):
@@ -355,16 +344,16 @@ def test_a_run_that_never_reported_back_is_status_unavailable(app_env):
 
 def test_all_filter_buttons_switch_groups_off_and_on_again(app_env):
     at = AppTest.from_file(APP, default_timeout=60).run()
-    show = next(b for b in at.button_group if b.key == "all_scanning")
-    assert show.formatted_values == ["🌱 Neues Signal (1)", "🌿 Teiltrend (0)", "🌳 Obertrend (0)", "🔗 Bezug (0)",
+    show = next(b for b in at.button_group if b.key == "all_scouting")
+    assert show.formatted_values == ["🌱 Neues Signal (1)", "🌿 Teiltrend (1)", "🌳 Obertrend (0)", "🔗 Bezug (0)",
                                      "📊 Entwicklung (1)", "⚪ nicht relevant (1)", "⏳ wartet (0)"]
     everything = lambda: [m.value for m in tab(at, "🗂").markdown if m.value.startswith("#### ")]
-    assert len(everything()) == 3
+    assert len(everything()) == 4
     show.unselect("none").run()                                          # switch off …
-    assert len(everything()) == 2 and not any("Noise three" in t for t in everything())
-    next(b for b in at.button_group if b.key == "all_scanning").select("none").run()     # … and on again
-    assert len(everything()) == 3
-    next(b for b in at.button_group if b.key == "all_scanning").set_value([]).run()
+    assert len(everything()) == 3 and not any("Noise three" in t for t in everything())
+    next(b for b in at.button_group if b.key == "all_scouting").select("none").run()     # … and on again
+    assert len(everything()) == 4
+    next(b for b in at.button_group if b.key == "all_scouting").set_value([]).run()
     assert any("Nothing selected" in c.value for c in tab(at, "🗂").caption)
 
 
@@ -377,7 +366,6 @@ def test_report_with_trend_news_offers_them_as_a_download(app_env):
     (settings.reports_dir / "Trend_Scouting_2026-11-27.md").write_text(with_news, encoding="utf-8")
     (settings.reports_dir / "Trend_Scouting_2026-11-20.md").write_text("# Ohne Trend News", encoding="utf-8")
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.sidebar.radio[0].set_value("scouting").run()
     labels = lambda: [b.proto.label for b in at.get("download_button")]
     assert "⬇️ Trend News der Woche (.md)" in labels()
     next(s for s in at.selectbox if s.key == "pick_scouting").set_value(
@@ -402,6 +390,6 @@ def test_findings_start_with_the_first_collection_so_longer_periods_show_the_sam
         counts[choice] = tab(at, "🗂").label
         assert not any("Old feed entry" in t for t in titles(at))
         assert f"(TrendScan started collecting on {began:%d.%m.%Y})" in captions(at)
-    assert len(set(counts.values())) == 1 and counts["All"] == "🗂 All (3)"   # the same findings each time
+    assert len(set(counts.values())) == 1 and counts["All"] == "🗂 All (4)"   # the same findings each time
     period().set_value("Last 7 days").run()
     assert "(TrendScan started collecting on" not in captions(at)         # 7 days begin after the start

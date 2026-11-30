@@ -1,4 +1,4 @@
-"""Reports of the two functions (Quellenscanning_*, Trend_Scouting_*), following the team's prompt
+"""The weekly report (Trend_Scouting_*; since 30.11.2026 with the Quellenscanning), following the team's prompt
 templates; orchestration (collect → self-check → report → save → email) and the CLI. Offline.
 
 Run:  .venv/bin/python -m pytest tests/test_report.py -v
@@ -19,7 +19,7 @@ from trendscan import __main__ as cli
 from trendscan import discovery, radar
 from trendscan.analysis import GeminiUnavailable
 from trendscan.radar import FindingBatch, RadarReport
-from trendscan.report import (CoverageCheck, MissedTopic, ScanningSynthesis, ScoutingSynthesis, build_report,
+from trendscan.report import (CoverageCheck, MissedTopic, ScoutingSynthesis, build_report,
                               clean_refs, default_period, email_report, in_period, save_report)
 from trendscan.runs import run_function
 from trendscan.storage import Store
@@ -61,12 +61,6 @@ class Writer(FakeAnalyzer):
                     "trend_ids": list(trend_ids), "maturity": "Pilot", "evidence": "Pilot [1].",
                     "relevance_financial_markets": "hoch", "relevance_central_banks": "mittel", "deepen": deepen,
                     "refs": list(refs)}
-        if schema is ScanningSynthesis:
-            return ScanningSynthesis(overview="Wichtigster Fund ist X [1][99].",
-                                     assessments=[{"ref": 2, "why": "Neue Radar-Ausgabe."},
-                                                  {"ref": 99, "why": "x"},
-                                                  {"ref": 2, "why": "doppelt"},
-                                                  {"ref": 1, "why": "Herstellerangabe zum Teilaspekt."}])
         if schema is ScoutingSynthesis:
             return ScoutingSynthesis(
                 executive_summary="Kurz: Agentic Payments [1].",
@@ -103,9 +97,8 @@ def data(env):
     return settings, store
 
 
-def scanning(settings, store, analyzer=None):
-    return build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30),
-                        analyzer=analyzer or Writer(), now=NOW)
+def weekly(settings, store, analyzer=None, start=date(2026, 11, 1), end=date(2026, 11, 30)):
+    return build_report(settings, store, "scouting", start, end, analyzer=analyzer or Writer(), now=NOW)
 
 
 def test_default_periods():
@@ -118,104 +111,27 @@ def main_part(md: str) -> str:
     return md.split("Technischer Anhang")[0]
 
 
-def test_scanning_report_follows_the_template(data):
-    settings, store = data
-    rep = scanning(settings, store)
-    md = rep.markdown
-    assert rep.filename == "Quellenscanning_2026-11-30"
-    heads = [l for l in md.splitlines() if l.startswith("## ")]
-    assert heads == ["## 1. Kurzüberblick", "## 2. Neue relevante Veröffentlichungen",
-                     "## 3. Hot Publikationen – Prompts für Perplexity"]
-    prompts = md.split("## 3. Hot Publikationen")[1].split("Technischer Anhang")[0]   # 🔥🔥🔥 only: [2]
-    assert prompts.count("<summary>Prompt für Perplexity: ") == 1 and "```text" in prompts
-    assert "<summary>Prompt für Perplexity: [2] Radar \\[2026\\] \\*new\\*</summary>" in prompts
-    assert "[ ] Deep Dive" in prompts and "[ ] Lesetipp" in prompts and "Publikation: Radar [2026] *new*" in prompts
-    assert "Lesetipp des Monats" not in md and "📖" not in md                     # Lesetipp dropped 2026-11-28
-    assert "DRAFT" not in md and "APPROVED" not in md and "Neuer Trend" not in md
-    assert "Web candidate" not in md and "Outside the period" not in md and "Noise" not in md   # other function / period / irrelevant
-    # citations link to the source; invalid ones are dropped
-    assert "Wichtigster Fund ist X [\\[1\\]](https://example.org/2)." in md and "[99]" not in md
-    assert "Beobachten" not in md and "Zur Kenntnis" not in md and "**Vertiefen** =" not in md
-    # one list, every publication once and folded, most important first; [99] and the duplicate are dropped
-    rest = md.split("## 2. Neue relevante Veröffentlichungen")[1].split("## 3.")[0]
-    assert "###" not in rest                                    # no groups any more
-    assert "<summary>🔥🔥🔥 🌱 [2] Radar \\[2026\\] \\*new\\* — Example, 05.11.2026</summary>" in rest   # hot
-    assert "<summary>🌿 [1] Finding 2 — Example, 06.11.2026</summary>" in rest      # folded, title visible
-    assert rest.index("[2] Radar") < rest.index("[1] Finding 2")
-    assert "- **Quelle:** Example, 05.11.2026" in rest and "- **Warum interessant:** Neue Radar-Ausgabe." in rest
-    assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in rest and "- **Worum es geht:** " in rest
-    assert "- **Bezug zum Trend:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in rest
-    assert "- **Branchen-Relevanz:** 🏦 Finanzmärkte gering · Zentralbanken hoch" in rest
-    legend = ("_Zum Aufklappen auf eine Veröffentlichung klicken. Bezug zum Trend: 🌱 neues Signal, kein Bezug zu "
-              "bestehenden Radartrends (mögliches Trendsignal) · 🌿 Teiltrend eines Radartrends · 🌳 Obertrend, "
-              "verbindet mehrere Radartrends · 🔥🔥🔥 Hot Publikation, Prompt für Perplexity unter 3.._")
-    assert md.count(legend) == 1 and rest.index(legend) < rest.index("<details>")   # once, at the top
-    assert "#### [" not in rest and "- **Quelle:** Example, 06.11.2026" in rest
-    assert "🔗 [Zur Publikation](https://example.org/" in rest                       # folded: link inside
-    assert "Herstellerangabe zum Teilaspekt." in rest and "⚠️ Herstellerangabe" in rest
-    assert "🌿 Teiltrend von Quantencomputing (QC)" in rest
-    assert "- **Vertiefen:**" not in rest and "Lesenswert" not in md
-    assert rest.count("[2] Radar") == 1 and rest.count("[1] Finding 2") == 1
-    assert "**Auf einen Blick:** 2 neue relevante Veröffentlichungen aus 1 von 15 Quellen · 1 neue Ausgaben/Versionen" \
-           " · 1 mögliches Trendsignal · 1 Hot Publikation (🔥🔥🔥) · ⚠️ " in md      # the sub-trend is none
-    # no longer in the report: lists of quiet sources, signals, recommendations, open questions
-    for gone in ("Keine neuen relevanten Inhalte", "Mögliche Trendsignale (zu prüfen)", "## 4. Empfehlungen",
-                 "Offene Fragen", "Vertiefungsquellen", "Alle relevanten Veröffentlichungen"):
-        assert gone not in md
-    cover = md.split("#### Scanabdeckung")[1].split("#### Prüfung je Quelle")[0]       # in the appendix
-    assert "- **Erreichbar:** " in cover and "nicht geprüft oder nicht erreichbar: " in cover and "4 Stanford HAI" in cover
-    assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): " in cover
-    # admin content only in the folded appendix
-    main = main_part(md)
-    assert "| Nr. | Quelle |" not in main and "Methodische Grenzen" not in main and "gemini-" not in main
-    appendix = md.split("Technischer Anhang")[1]
-    assert "<summary>Technischer Anhang (Methode, Abdeckung, Protokoll)</summary>" in md
-    assert "| 4 | Stanford HAI – AI Index | Kern | quartalsweise | Watched page (Seite) | 1 (0) | 0 | 0 | ❌ nicht erreichbar: error: Timeout |" in appendix
-    assert "| 10 | heise online | Kern | monatlich | Feed (Feed) | 1 (1) | 4 | 2 | ✅ geprüft |" in appendix
-    assert "1 Funde konnten noch nicht eingeordnet werden" in appendix
-    assert rep.counts["relevant"] == 2 and rep.counts["waiting"] == 1 and rep.counts["updates"] == 1
-
-
-def test_without_gemini_every_publication_is_listed_most_important_first(data):
-    settings, store = data
-    md = scanning(settings, store, Writer(fail=GeminiUnavailable("down"))).markdown
-    part = md.split("## 2. Neue relevante Veröffentlichungen")[1].split("## 3.")[0]
-    assert part.index("Radar \\[2026\\]") < part.index("Finding 2")          # the new edition first
-    assert "### Lesenswert" not in part and "- **Vertiefen:**" not in part
-
-
-def test_no_relevant_content_is_stated_explicitly(data):
-    settings, store = data
-    rep = build_report(settings, store, "scanning", date(2026, 9, 1), date(2026, 9, 30), analyzer=Writer(), now=NOW)
-    assert "**Im Zeitraum wurden in den geprüften Quellen keine neuen relevanten Veröffentlichungen gefunden.**" in rep.markdown
-
-
-def test_report_without_gemini_still_lists_every_finding(data):
-    settings, store = data
-    rep = scanning(settings, store, Writer(fail=GeminiUnavailable("Quota reached (HTTP 429)")))
-    assert rep.synthesis_problem.startswith("Quota") and "Nicht verfügbar" in rep.markdown
-    assert "Radar \\[2026\\]" in rep.markdown and "Finding 2" in rep.markdown
-
-
-def test_scouting_report_follows_the_template(data):
+def test_weekly_report_follows_the_template(data):
+    """One weekly report since 30.11.2026: trends from news and web search, and the new publications of the
+    portfolio's scanning sources (formerly the monthly Quellenscanning) in a section of their own."""
     settings, store = data
     rep = build_report(settings, store, "scouting", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(),
                        now=NOW, self_check=[("Selbstprüfung: DLT", "tokenised gold")])
     md = rep.markdown
     assert rep.filename == "Trend_Scouting_2026-11-30"
+    assert md.startswith("# Technology Trend Scouting – Wochenbericht – Stichtag 30.11.2026")
     heads = [l for l in md.splitlines() if l.startswith("## ")]
     assert heads == ["## 1. Executive Summary", "## 2. Trends und Entwicklungen",
-                     "## 3. Hot Topics – Prompts für Perplexity", "## 4. Neue Buzzwords und Begriffe",
-                     "## 5. Quellenverzeichnis"]
-    hot = md.split("## 3. Hot Topics")[1].split("## 4.")[0]          # every topic cites the 🔥🔥🔥 finding
-    assert hot.count("<summary>Prompt für Perplexity: ") == 3 and "[ ] Blogbeitrag" in hot
-    assert "<summary>Prompt für Perplexity: Agentic Payments</summary>" in hot and "Leitfrage für den Deep Dive: Wer haftet" in hot
-    assert "Trend News der Woche" not in md and rep.counts["hot"] == 3            # Trend News dropped 2026-11-28
-    assert "Finding 2" not in md and "Web candidate" in md and "Neuer Trend" not in md
+                     "## 3. Neue Veröffentlichungen aus dem Quellenportfolio (2)", "## 4. Prompts für Perplexity",
+                     "## 5. Neue Buzzwords und Begriffe", "## 6. Quellenverzeichnis"]
+    assert "Outside the period" not in md and "Noise" not in md and "Neuer Trend" not in md
+    assert "DRAFT" not in md and "Trend News der Woche" not in md and "Lesetipp des Monats" not in md
+    # news first ([1]), then the publications by source list entry, newest first ([2], [3])
     assert "Kurz: Agentic Payments [\\[1\\]](https://good.example/w)." in md
-    assert "**Auf einen Blick:** 1 relevante Funde · 1 mögliches Trendsignal · 3 Hot Topics (🔥🔥🔥) · 1 zum Vertiefen · " in md
+    assert ("**Auf einen Blick:** 3 relevante Funde · 2 neue Veröffentlichungen aus dem Quellenportfolio · "
+            "1 mögliches Trendsignal · 3 Hot Topics (🔥🔥🔥) · 1 zum Vertiefen · 1 Hot Publikation (🔥🔥🔥) · ") in md
     assert "## 1. Executive Summary\n\n**Diese Woche:** 1 mögliches Trendsignal zur Diskussion im Team und " in md
-    # each topic once, as a card; only really new topics are trend signals, sub-trends are developments
+    # 2: each topic once, as a card; only really new topics are trend signals, sub-trends are developments
     part = md.split("## 2. Trends und Entwicklungen")[1].split("## 3.")[0]
     assert "#### 🌱 Agentic Payments 🔥🔥🔥" in part                             # hot topics marked in the cards
     signals = part.split("### Mögliche Trendsignale – zur Diskussion im Team (1)")[1].split("### Entwicklungen")[0]
@@ -232,25 +148,92 @@ def test_scouting_report_follows_the_template(data):
     assert "- **Vertiefen:** Wer haftet, wenn der Agent zahlt?" in signals and signals.count("- **Vertiefen:**") == 1
     assert "#### Quantencomputing (QC)" in known and "- **Bezug zum Trend:** Entwicklung in Quantencomputing (QC)" in known
     assert part.count("#### ") == 3
-    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 6.", "Empfehlung:",
-                 "Offene Fragen", "**Hypothese:**"):
-        assert gone not in md
+    assert "Weitere bemerkenswerte Funde" not in part        # the hot publication [3] has section 3
+    # 3: every publication once and folded, most important first (the new edition)
+    pubs = md.split("## 3. Neue Veröffentlichungen aus dem Quellenportfolio (2)")[1].split("## 4.")[0]
+    assert "<summary>🔥🔥🔥 🌱 [3] Radar \\[2026\\] \\*new\\* — Example, 05.11.2026</summary>" in pubs   # hot
+    assert "<summary>🌿 [2] Finding 2 — Example, 06.11.2026</summary>" in pubs
+    assert pubs.index("[3] Radar") < pubs.index("[2] Finding 2") and "Web candidate" not in pubs
+    assert "- **Quelle:** Example, 05.11.2026" in pubs and "- **Warum interessant:** Wichtig." in pubs
+    assert "- **Art:** 🔁 Neue Ausgabe/Version einer bestehenden Publikation" in pubs and "- **Worum es geht:** " in pubs
+    assert "- **Bezug zum Trend:** 🌱 Neues Signal (kein Bezug zu bestehenden Radartrends)" in pubs
+    assert "- **Branchen-Relevanz:** 🏦 Finanzmärkte gering · Zentralbanken hoch" in pubs
+    legend = ("_Zum Aufklappen auf eine Veröffentlichung klicken. Bezug zum Trend: 🌱 neues Signal, kein Bezug zu "
+              "bestehenden Radartrends (mögliches Trendsignal) · 🌿 Teiltrend eines Radartrends · 🌳 Obertrend, "
+              "verbindet mehrere Radartrends · 🔥🔥🔥 Hot Publikation, Prompt für Perplexity unter 4._")
+    assert md.count(legend) == 1 and pubs.index(legend) < pubs.index("<details>")   # once, at the top
+    assert "🔗 [Zur Publikation](https://example.org/" in pubs and "⚠️ Herstellerangabe" in pubs
+    assert "#### [" not in pubs and "- **Vertiefen:**" not in pubs
+    # 4: the prompts of the hot topics (Deep Dive / Trend News / Blog) and hot publications (Deep Dive / Lesetipp)
+    prompts = md.split("## 4. Prompts für Perplexity")[1].split("## 5.")[0]
+    topics = prompts.split("### Hot Topics (3)")[1].split("### Hot Publikationen")[0]
+    assert topics.count("<summary>Prompt für Perplexity: ") == 3 and "[ ] Blogbeitrag" in topics
+    assert "<summary>Prompt für Perplexity: Agentic Payments</summary>" in topics
+    assert "Leitfrage für den Deep Dive: Wer haftet" in topics
+    publications = prompts.split("### Hot Publikationen (1)")[1]
+    assert publications.count("<summary>Prompt für Perplexity: ") == 1 and "```text" in publications
+    assert "<summary>Prompt für Perplexity: [3] Radar \\[2026\\] \\*new\\*</summary>" in publications
+    assert "[ ] Lesetipp" in publications and "Publikation: Radar [2026] *new*" in publications
+    # 5, 6
     assert "| AgentPay | Neuer Begriff. | [\\[1\\]](https://good.example/w) |" in md and "Hype" not in md
-    assert "<summary>1 nummerierte Quellen anzeigen</summary>" in md
+    assert "<summary>3 nummerierte Quellen anzeigen</summary>" in md
     assert "1. [Web candidate](https://good.example/w) – Example, 07.11.2026" in md
+    assert "3. [Radar \\[2026\\] \\*new\\*](https://example.org/1) – Example, 05.11.2026" in md
+    for gone in ("Wichtigste Technologieentwicklungen", "Mögliche Trendsignale (zu prüfen)", "## 7.", "Empfehlung:",
+                 "Offene Fragen", "**Hypothese:**", "Kurzüberblick", "Beobachten", "Zur Kenntnis"):
+        assert gone not in md
+    # admin content only in the folded appendix: search log and the coverage of the portfolio's sources
     main = main_part(md)
-    assert "Suchprotokoll" not in main and "tokenised gold" not in main      # admin content folded at the end
-    assert "„tokenised gold“" in md.split("Technischer Anhang")[1]
+    assert "Suchprotokoll" not in main and "tokenised gold" not in main and "| Nr. | Quelle |" not in main
+    assert "Methodische Grenzen" not in main and "gemini-" not in main
+    appendix = md.split("Technischer Anhang")[1]
+    assert "<summary>Technischer Anhang (Methode, Abdeckung, Protokoll)</summary>" in md
+    assert "„tokenised gold“" in appendix and "#### Scanabdeckung" in appendix
+    cover = appendix.split("#### Scanabdeckung")[1].split("#### Prüfung je Quelle")[0]
+    assert "- **Erreichbar:** " in cover and "nicht geprüft oder nicht erreichbar: " in cover and "4 Stanford HAI" in cover
+    assert "- **Auffällig lange nichts Neues** (Quelle evtl. inaktiv): " in cover
+    assert "| 4 | Stanford HAI – AI Index | Kern | quartalsweise | Watched page (Seite) | 1 (0) | 0 | 0 | ❌ nicht erreichbar: error: Timeout |" in appendix
+    assert "| 10 | heise online | Kern | monatlich | Feed (Feed) | 1 (1) | 4 | 2 | ✅ geprüft |" in appendix
+    assert "1 Funde konnten noch nicht eingeordnet werden" in appendix
+    assert rep.counts == {"rows": 5, "relevant": 3, "waiting": 1, "scans": 1, "signals": 1, "publications": 2,
+                          "updates": 1, "deepen": 1, "hot_topics": 3, "hot_publications": 1, "hot": 4}
 
 
-def test_finding_list_has_every_finding_of_the_function(data):
+def test_without_gemini_every_finding_and_the_publication_prompts_stay(data):
     settings, store = data
-    rows = list(csv.reader(io.StringIO(scanning(settings, store).csv), delimiter=";"))
+    rep = weekly(settings, store, Writer(fail=GeminiUnavailable("Quota reached (HTTP 429)")))
+    md = rep.markdown
+    assert rep.synthesis_problem.startswith("Quota") and "Nicht verfügbar" in md
+    pubs = md.split("## 3. Neue Veröffentlichungen aus dem Quellenportfolio")[1].split("## 4.")[0]
+    assert pubs.index("Radar \\[2026\\]") < pubs.index("Finding 2")          # the new edition first
+    prompts = md.split("## 4. Prompts für Perplexity")[1].split("## 5.")[0]
+    assert "### Hot Topics\n\n_Nicht verfügbar" in prompts                     # needs Gemini's topics
+    assert "### Hot Publikationen (1)" in prompts and "[ ] Lesetipp" in prompts   # built without Gemini
+    assert "Web candidate" in md.split("## 6. Quellenverzeichnis")[1]
+
+
+def test_no_relevant_content_is_stated_explicitly(data):
+    settings, store = data
+    md = weekly(settings, store, start=date(2026, 11, 20), end=date(2026, 11, 30)).markdown
+    assert "**Im Zeitraum keine relevanten Entwicklungen gefunden.**" in md
+    assert "_Im Zeitraum keine neuen relevanten Veröffentlichungen in den Quellen des Portfolios._" in md
+    assert "_Im Zeitraum keine Veröffentlichung mit 🔥🔥🔥._" in md
+
+
+def test_scanning_is_no_report_of_its_own_any_more(data):
+    settings, store = data
+    with pytest.raises(ValueError, match="Teil des wöchentlichen Berichts"):
+        build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW)
+
+
+def test_finding_list_has_every_finding_of_the_week(data):
+    settings, store = data
+    rows = list(csv.reader(io.StringIO(weekly(settings, store).csv), delimiter=";"))
     assert rows[0][:4] == ["Nr.", "Beziehung", "Trends", "Bezeichnung"]
     titles = {r[5]: r for r in rows[1:]}
-    assert set(titles) == {"Radar [2026] *new*", "Finding 2", "Noise", "Still waiting"}
+    assert set(titles) == {"Web candidate", "Radar [2026] *new*", "Finding 2", "Noise", "Still waiting"}
     assert titles["Noise"][1] == "nicht relevant" and titles["Still waiting"][-1] == "noch nicht eingeordnet"
-    assert titles["Finding 2"][0] == "1" and titles["Radar [2026] *new*"][0] == "2"   # same source: newest first
+    assert titles["Web candidate"][0] == "1" and titles["Finding 2"][0] == "2" and titles["Radar [2026] *new*"][0] == "3"
 
 
 def test_clean_refs_drops_unknown_numbers():
@@ -260,42 +243,44 @@ def test_clean_refs_drops_unknown_numbers():
 
 def test_saving_replaces_and_email_attaches_report_and_list(data):
     settings, store = data
-    rep = scanning(settings, store)
+    rep = weekly(settings, store)
     md_path, csv_path = save_report(rep, settings.reports_dir)
     save_report(replace(rep, markdown="second"), settings.reports_dir)
     assert open(md_path, encoding="utf-8").read() == "second"            # one final version per Stichtag
     assert open(csv_path, "rb").read().startswith(b"\xef\xbb\xbf")
     location = email_report(settings, rep, when=NOW)
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
-    assert msg["Subject"].startswith("TrendScan: Quellenscanning 30.11.2026 – 2 neue relevante Veröffentlichungen, 1 Hot Publikation")
+    assert msg["Subject"] == ("TrendScan: Technology Trend Scouting – Wochenbericht 30.11.2026 – 3 relevante Funde, "
+                              "2 neue Veröffentlichungen aus dem Quellenportfolio, 4 Hot Topics/Publikationen")
     names = [a.get_filename() for a in msg.iter_attachments()]
-    assert names == ["Quellenscanning_2026-11-30.html", "Fundliste_Quellenscanning_2026-11-30.csv"]
-    assert "Wichtigster Fund ist X" in msg.get_body(("plain",)).get_content()
+    assert names == ["Trend_Scouting_2026-11-30.html", "Fundliste_Trend_Scouting_2026-11-30.csv"]
+    assert "Kurz: Agentic Payments" in msg.get_body(("plain",)).get_content()
     page = next(msg.iter_attachments()).get_content()
-    assert page.startswith("<!doctype html>") and "<h1>Quellenscanning – Stichtag 30.11.2026</h1>" in page
+    assert page.startswith("<!doctype html>") and "<h1>Technology Trend Scouting – Wochenbericht – Stichtag 30.11.2026</h1>" in page
     assert '<p class="glance"><strong>Auf einen Blick:</strong>' in page and "<details" in page
     body = msg.get_body(("html",)).get_content()
-    assert "Kurzüberblick" in body and "Quellenscanning_2026-11-30.html" in body
+    assert "Kurz: Agentic Payments" in body and "Trend_Scouting_2026-11-30.html" in body
     assert "TrendScan öffnen" not in body                     # localhost: colleagues could not open it
-    assert ">Hot Publikationen 🔥🔥🔥</div>" in body and ">mögliche Trendsignale</div>" not in body
+    assert ">Hot Topics und Publikationen 🔥🔥🔥</div>" in body
+    assert ">neue Veröffentlichungen aus dem Quellenportfolio</div>" in body
     assert "Prompt für Perplexity" not in body and "Prompt" not in msg.get_body(("plain",)).get_content()  # not in email
 
 
 def test_the_email_also_attaches_a_pdf_that_every_mail_preview_shows(data):
     settings, store = data
-    rep = scanning(settings, store)
+    rep = weekly(settings, store)
     printed = []
     location = email_report(settings, rep, when=NOW, to_pdf=lambda page: printed.append(page) or b"%PDF-1.7 test")
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
     files = {a.get_filename(): a for a in msg.iter_attachments()}
-    assert list(files) == ["Quellenscanning_2026-11-30.pdf", "Quellenscanning_2026-11-30.html",
-                           "Fundliste_Quellenscanning_2026-11-30.csv"]
-    pdf = files["Quellenscanning_2026-11-30.pdf"]
+    assert list(files) == ["Trend_Scouting_2026-11-30.pdf", "Trend_Scouting_2026-11-30.html",
+                           "Fundliste_Trend_Scouting_2026-11-30.csv"]
+    pdf = files["Trend_Scouting_2026-11-30.pdf"]
     assert pdf.get_content_type() == "application/pdf" and pdf.get_content() == b"%PDF-1.7 test"
-    assert printed[0] == files["Quellenscanning_2026-11-30.html"].get_content()      # the same report
+    assert printed[0] == files["Trend_Scouting_2026-11-30.html"].get_content()      # the same report
     plain, body = msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()
-    assert "Anhang Quellenscanning_2026-11-30.pdf" in plain and "zuerst herunterladen" in plain
-    assert "<b>Quellenscanning_2026-11-30.pdf</b>" in body and "zuerst herunterladen" in body
+    assert "Anhang Trend_Scouting_2026-11-30.pdf" in plain and "zuerst herunterladen" in plain
+    assert "<b>Trend_Scouting_2026-11-30.pdf</b>" in body and "zuerst herunterladen" in body
     # no browser on this computer: no PDF, no PDF hint, the email still goes out
     location = email_report(settings, rep, when=NOW, to_pdf=lambda page: None)
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
@@ -306,14 +291,14 @@ def test_the_email_also_attaches_a_pdf_that_every_mail_preview_shows(data):
 def test_for_bank_mail_filters_only_the_pdf_is_attached(data):
     from trendscan.config import attachments
     settings, store = data
-    rep = scanning(settings, store)
+    rep = weekly(settings, store)
     bank = replace(settings, email_attach=("pdf",))
     location = email_report(bank, rep, when=NOW, to_pdf=lambda page: b"%PDF-1.7 test")
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
-    assert [a.get_filename() for a in msg.iter_attachments()] == ["Quellenscanning_2026-11-30.pdf"]
+    assert [a.get_filename() for a in msg.iter_attachments()] == ["Trend_Scouting_2026-11-30.pdf"]
     plain, body = msg.get_body(("plain",)).get_content(), msg.get_body(("html",)).get_content()
-    assert ".html" not in plain and ".csv" not in plain and "Quellenscanning_2026-11-30.html" not in body
-    assert "Fundliste" not in body and "<b>Quellenscanning_2026-11-30.pdf</b>" in body
+    assert ".html" not in plain and ".csv" not in plain and "Trend_Scouting_2026-11-30.html" not in body
+    assert "Fundliste" not in body and "<b>Trend_Scouting_2026-11-30.pdf</b>" in body
     # no browser: no attachment at all, and the email says where the report is
     location = email_report(bank, rep, when=NOW, to_pdf=lambda page: None)
     msg = email.message_from_bytes(open(location.replace(".html", ".eml"), "rb").read(), policy=policy.default)
@@ -366,7 +351,8 @@ def test_scouting_run_collects_checks_itself_and_reports(env, monkeypatch):
                                            analyzer=writer, now=datetime.now().astimezone())
     assert queries[-1] == "tokenised gold" and queries.count("tokenised gold") == 1
     runs = store.recent_runs(5)
-    assert len(runs) == 2 and all(r["report"]["modes"] == ["scouting"] for r in runs)
+    assert len(runs) == 2 and runs[1]["report"]["modes"] == ["scanning", "scouting"]   # both kinds of sources
+    assert runs[0]["report"]["modes"] == ["scouting"] and runs[0]["report"]["queries_only"]   # the self-check
     assert md_path.endswith(f"Trend_Scouting_{date.today().isoformat()}.md") and sent.endswith(".html")
     assert "„tokenised gold“" in rep.markdown
 
@@ -375,10 +361,13 @@ def test_cli_report_command_writes_files(data, monkeypatch, capsys):
     settings, store = data
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr("trendscan.report.GeminiAnalyzer", lambda *a, **k: Writer())
-    assert cli.main(["report", "--mode", "scanning", "--from", "2026-11-01", "--to", "2026-11-30"]) == cli.EXIT_OK
+    assert cli.main(["report", "--from", "2026-11-01", "--to", "2026-11-30"]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert "2 relevant of 4 findings" in out and "Quellenscanning_2026-11-30.md" in out
-    assert cli.main(["scanning", "--from", "2026-12-01", "--to", "2026-11-01"]) == cli.EXIT_ERROR
+    assert "3 relevant of 5 findings, 2 portfolio publications" in out and "Trend_Scouting_2026-11-30.md" in out
+    assert cli.main(["scouting", "--from", "2026-12-01", "--to", "2026-11-01"]) == cli.EXIT_ERROR
+    # the monthly Quellenscanning is part of the weekly report: the old command (and schedule) ends quietly
+    assert cli.main(["scanning", "--scheduled", "--if-due"]) == cli.EXIT_OK
+    assert "Teil des wöchentlichen Berichts" in capsys.readouterr().out
 
 
 def test_watched_publication_counts_by_the_day_it_was_found():
@@ -433,9 +422,7 @@ def test_last_scheduled_time():
     fri = {"time": "12:00", "weekday": 5}
     assert last_due("scouting", fri, datetime(2026, 11, 27, 13, 0).astimezone()).date() == date(2026, 11, 27)
     assert last_due("scouting", fri, datetime(2026, 11, 27, 11, 0).astimezone()).date() == date(2026, 11, 20)
-    monthly = {"time": "12:00", "day": 1}
-    assert last_due("scanning", monthly, datetime(2026, 12, 3, 8, 0).astimezone()).date() == date(2026, 12, 1)
-    assert last_due("scanning", monthly, datetime(2026, 12, 1, 9, 0).astimezone()).date() == date(2026, 11, 1)
+    assert last_due("scanning", {"time": "12:00", "day": 1}, datetime(2026, 12, 3, 8, 0).astimezone()) is None
 
 
 def test_missed_reports_are_due_at_login(env):
@@ -446,48 +433,44 @@ def test_missed_reports_are_due_at_login(env):
     settings.reports_dir.mkdir(parents=True)
     (settings.reports_dir / "Trend_Scouting_2026-11-28.md").write_text("x")
     assert not report_due(settings, "scouting", saturday, fri)[0]
-
-    monthly = {"time": "12:00", "day": 1, "weekday": None}
-    dec3 = datetime(2026, 12, 3, 8, 0).astimezone()
-    due, why = report_due(settings, "scanning", dec3, monthly)
-    assert due and "01.12.2026" in why
-    (settings.reports_dir / "Quellenscanning_2026-11-30.md").write_text("x")     # an older report is not enough
-    assert report_due(settings, "scanning", dec3, monthly)[0]
-    (settings.reports_dir / "Quellenscanning_2026-12-01.md").write_text("x")     # Stichtag = day it was written
-    assert not report_due(settings, "scanning", dec3, monthly)[0]
-    assert not report_due(settings, "scanning", dec3, None)[0] or True      # no schedule: handled by status()
+    (settings.reports_dir / "Trend_Scouting_2026-11-27.md").unlink(missing_ok=True)
+    nextfri = datetime(2026, 12, 4, 13, 0).astimezone()
+    assert report_due(settings, "scouting", nextfri, fri)[0]                   # an older report is not enough
+    (settings.reports_dir / "Trend_Scouting_2026-12-04.md").write_text("x")     # Stichtag = day it was written
+    assert not report_due(settings, "scouting", nextfri, fri)[0]
 
 
 def test_a_report_runs_from_the_day_after_the_last_report_up_to_today(env):
     from trendscan.report import period_problem, report_period
     settings, store = env
     today = date(2026, 12, 1)
-    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 1), today)    # nothing collected yet
+    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 25), today)   # nothing collected yet
     first = datetime(2026, 11, 21, 9, 0).astimezone()
     record_collection(store, first)
     with store._conn() as c:
         c.execute("UPDATE scan_runs SET started_at=?", (first.astimezone(timezone.utc).isoformat(),))
-    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 21), today)  # from the start
+    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 21), today)  # from the start
     settings.reports_dir.mkdir(parents=True)
-    (settings.reports_dir / "Quellenscanning_2026-10-31.md").write_text("x")      # before collecting: no gap
-    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 21), today)
-    (settings.reports_dir / "Quellenscanning_2026-11-25.md").write_text("x")
-    (settings.reports_dir / "Trend_Scouting_2026-11-28.md").write_text("x")       # other function: ignored
-    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 26), today)
-    (settings.reports_dir / "Quellenscanning_2026-12-01.md").write_text("x")      # today's: written again
-    assert report_period(settings, store, "scanning", today) == (date(2026, 11, 26), today)
-    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 29), today)
+    (settings.reports_dir / "Trend_Scouting_2026-10-31.md").write_text("x")       # before collecting: no gap
+    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 21), today)
+    (settings.reports_dir / "Trend_Scouting_2026-11-25.md").write_text("x")
+    (settings.reports_dir / "Quellenscanning_2026-11-28.md").write_text("x")      # an old monthly report: ignored
+    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 26), today)
+    (settings.reports_dir / "Trend_Scouting_2026-12-01.md").write_text("x")       # today's: written again
+    assert report_period(settings, store, "scouting", today) == (date(2026, 11, 26), today)
     assert "erst seit 21.11.2026" in period_problem(store, date(2026, 10, 1), date(2026, 10, 31))
     assert period_problem(store, date(2026, 11, 1), date(2026, 11, 30)) == ""     # starts at 21.11 in the report
     with pytest.raises(ValueError, match="erst seit"):
-        run_function(settings, store, "scanning", "manual", start=date(2026, 10, 1), end=date(2026, 10, 31),
+        run_function(settings, store, "scouting", "manual", start=date(2026, 10, 1), end=date(2026, 10, 31),
                      send=False, analyzer=Writer(), collect="never")
+    with pytest.raises(ValueError, match="Teil des wöchentlichen Berichts"):
+        run_function(settings, store, "scanning", "manual", send=False, analyzer=Writer(), collect="never")
 
 
 def test_report_run_skips_collection_after_a_recent_one(env, monkeypatch):
     settings, store = env
     record_collection(store, datetime.now().astimezone() - timedelta(hours=2))
-    rep, _, _ = run_function(settings, store, "scanning", "manual", send=False, analyzer=Writer(),
+    rep, _, _ = run_function(settings, store, "scouting", "manual", send=False, analyzer=Writer(),
                              now=datetime.now().astimezone(), start=date.today() - timedelta(days=6), end=date.today())
     assert rep.collected.startswith("keine neue Sammlung nötig") and len(store.recent_runs(10)) == 1
 
@@ -508,11 +491,11 @@ def test_login_catch_up_collects_only_when_the_last_collection_is_old(env, monke
 
 def test_times_before_the_job_was_set_up_are_not_missed(env):
     settings, store = env
-    monthly = {"time": "12:00", "day": 1, "weekday": None,
-               "installed": datetime(2026, 11, 21, 2, 0).astimezone().isoformat()}
-    due, why = report_due(settings, "scanning", datetime(2026, 11, 21, 3, 0).astimezone(), monthly)
-    assert not due and "before the job was set up" in why                  # 1 Nov: before installing
-    assert report_due(settings, "scanning", datetime(2026, 12, 2, 8, 0).astimezone(), monthly)[0]   # 1 Dec missed
+    fri = {"time": "12:00", "weekday": 5, "day": None,
+           "installed": datetime(2026, 11, 21, 2, 0).astimezone().isoformat()}
+    due, why = report_due(settings, "scouting", datetime(2026, 11, 21, 3, 0).astimezone(), fri)
+    assert not due and "before the job was set up" in why                  # Fri 20 Nov: before installing
+    assert report_due(settings, "scouting", datetime(2026, 11, 28, 8, 0).astimezone(), fri)[0]   # 27 Nov missed
 
 
 from trendscan.report import list_reports, organize_reports, search_reports  # noqa: E402
@@ -520,13 +503,13 @@ from trendscan.report import list_reports, organize_reports, search_reports  # n
 
 def test_reports_are_saved_in_year_folders_and_old_ones_moved(data, tmp_path):
     settings, store = data
-    md_path, csv_path = save_report(scanning(settings, store), settings.reports_dir)
-    assert md_path.endswith("2026/Quellenscanning_2026-11-30.md") and csv_path.endswith(
-        "2026/Fundliste_Quellenscanning_2026-11-30.csv")
+    md_path, csv_path = save_report(weekly(settings, store), settings.reports_dir)
+    assert md_path.endswith("2026/Trend_Scouting_2026-11-30.md") and csv_path.endswith(
+        "2026/Fundliste_Trend_Scouting_2026-11-30.csv")
     old = settings.reports_dir / "Trend_Scouting_2025-12-05.md"
     old.write_text("x")
     (settings.reports_dir / "Fundliste_Trend_Scouting_2025-12-05.csv").write_text("y")
-    assert [p.name for p in list_reports(settings.reports_dir)] == ["Quellenscanning_2026-11-30.md",
+    assert [p.name for p in list_reports(settings.reports_dir)] == ["Trend_Scouting_2026-11-30.md",
                                                                     "Trend_Scouting_2025-12-05.md"]
     moved = organize_reports(settings.reports_dir)
     assert {p.relative_to(settings.reports_dir).as_posix() for p in moved} == {
@@ -632,11 +615,11 @@ def test_a_report_never_starts_before_the_first_collection(data):
     with sqlite3.connect(settings.db_path) as c:              # the first collection was on 6 November
         c.execute("UPDATE scan_runs SET started_at = '2026-11-06T08:00:00+00:00', "
                   "finished_at = '2026-11-06T08:10:00+00:00'")
-    rep = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 30), analyzer=Writer(), now=NOW)
+    rep = weekly(settings, store)
     assert "_Zeitraum 06.11.2026 – 30.11.2026 (TrendScan sammelt seit 06.11.2026) · " in rep.markdown
     assert "Radar \\[2026\\]" not in rep.markdown          # published 5 November: only the feed's backlog
-    assert rep.start == date(2026, 11, 6) and rep.filename == "Quellenscanning_2026-11-30"   # email shows the real period
-    early = build_report(settings, store, "scanning", date(2026, 11, 1), date(2026, 11, 5), analyzer=Writer(), now=NOW)
+    assert rep.start == date(2026, 11, 6) and rep.filename == "Trend_Scouting_2026-11-30"   # email shows the real period
+    early = weekly(settings, store, end=date(2026, 11, 5))
     assert "sammelt seit" not in early.markdown             # a period entirely before: left as it is
 
 
@@ -648,7 +631,7 @@ class Overloaded(Writer):
         self.bad, self.error, self.syntheses = bad, error, 0
 
     def generate(self, prompt, schema):
-        if schema in (ScanningSynthesis, ScoutingSynthesis):
+        if schema is ScoutingSynthesis:
             self.syntheses += 1
             if self.syntheses <= self.bad:
                 raise GeminiUnavailable(self.error, transient=True)
@@ -658,7 +641,7 @@ class Overloaded(Writer):
 def scheduled_report(data, writer, trigger="scheduled"):
     settings, store = data
     waits = []
-    rep, paths, sent = run_function(settings, store, "scanning", trigger, analyzer=writer, sleep=waits.append,
+    rep, paths, sent = run_function(settings, store, "scouting", trigger, analyzer=writer, sleep=waits.append,
                                     collect="never", now=NOW, start=date(2026, 11, 1), end=date(2026, 11, 30))
     return rep, waits, sent
 

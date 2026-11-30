@@ -1,8 +1,10 @@
-"""Scheduled runs on macOS via launchd (the operating system's own scheduler). Three jobs:
+"""Scheduled runs on macOS via launchd (the operating system's own scheduler). Two jobs:
 
   collect   daily 09:00   python -m trendscan scan --scheduled --if-older-than 6     quiet collection, no email
-  scouting  Fri 12:00     python -m trendscan scouting --scheduled --if-due         Trend Scouting report
-  scanning  1st 12:00     python -m trendscan scanning --scheduled --if-due         Quellenscanning report
+  scouting  Fri 12:00     python -m trendscan scouting --scheduled --if-due         the weekly report
+
+The monthly Quellenscanning job is retired (30.11.2026: part of the weekly report); remove_retired()
+unloads and deletes it where it is still installed.
 
 `install` writes ~/Library/LaunchAgents/<label>.plist and loads it. If the Mac was asleep at the
 chosen time, launchd runs the job when it wakes up. If it was switched off, launchd skips the
@@ -29,12 +31,10 @@ LABEL = "local.trendscan.scan"     # the daily collection (name kept from the fi
 JOBS = {
     "collect": {"label": LABEL, "args": ["scan", "--scheduled", "--if-older-than", "6"], "title": "Daily collection"},
     "scouting": {"label": "local.trendscan.scouting", "args": ["scouting", "--scheduled", "--if-due"],
-                 "title": "Trend Scouting"},
-    "scanning": {"label": "local.trendscan.scanning", "args": ["scanning", "--scheduled", "--if-due"],
-                 "title": "Quellenscanning"},
+                 "title": "Weekly report"},
 }
-DEFAULTS = {"collect": {"hour": 9, "minute": 0}, "scouting": {"hour": 12, "minute": 0, "weekday": 5},
-            "scanning": {"hour": 12, "minute": 0, "day": 1}}
+DEFAULTS = {"collect": {"hour": 9, "minute": 0}, "scouting": {"hour": 12, "minute": 0, "weekday": 5}}
+RETIRED = {"scanning": "local.trendscan.scanning"}     # the monthly Quellenscanning report until 30.11.2026
 WEEKDAY_NAMES = {0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday",
                  6: "Saturday", 7: "Sunday"}
 CAFFEINATE = ["/usr/bin/caffeinate", "-i", "-s"] if Path("/usr/bin/caffeinate").exists() else []
@@ -119,6 +119,20 @@ def install(hour: int, minute: int, weekdays_only: bool = False, job: str = "col
     if result.returncode != 0:
         raise RuntimeError(f"launchctl bootstrap failed: {result.stderr.strip() or result.returncode}")
     return path
+
+
+def remove_retired() -> list[str]:
+    """Unload and delete the schedules of retired jobs. Returns the jobs that were removed."""
+    if not supported():
+        return []
+    removed = []
+    for job, label in RETIRED.items():
+        path = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+        if path.exists():
+            _launchctl("bootout", _domain(), str(path))
+            path.unlink()
+            removed.append(job)
+    return removed
 
 
 def remove(job: str = "collect") -> bool:

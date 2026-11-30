@@ -2,7 +2,7 @@
 
 A reader: reports arrive on schedule (sidebar → Schedules); the app shows the latest report of the
 selected function, older reports, and the findings collected since.
-  Quellenscanning  reports, radars, journals of the source portfolio, monthly report
+  (since 30.11.2026 one weekly report: Trend Scouting and the new publications of the source portfolio)
   Trend Scouting   news portals of the source portfolio + free web search in five areas, weekly report
 
 This file only renders. All logic lives in the `trendscan` package.
@@ -19,12 +19,12 @@ from pathlib import Path
 import streamlit as st
 
 from trendscan import schedule
-from trendscan.config import load_settings, load_trends, load_web_search
-from trendscan.radar import AREAS, MODE_NAMES, RadarReport, belongs_to, trend_label
+from trendscan.config import load_settings, load_trends, load_web_search, quality_sites
+from trendscan.radar import AREAS, RadarReport, mode_of, trend_label
 from trendscan.html_report import report_html
 from trendscan.publish import SECTION, publication_section
 from trendscan.report import (FILE_PREFIX, PREFIXES, classification_rows, collection_start, default_period, delete_report,
-                              evidence_rows, finding_date, in_period, list_reports, load_sources_all, needs_collection,
+                              dropped_sites, evidence_rows, finding_date, in_period, list_reports, load_sources_all, needs_collection,
                               report_period, search_reports, wants_self_check)
 from trendscan.runs import ScanBusy, report_from_dict, run_function
 from trendscan.storage import Store
@@ -52,11 +52,24 @@ def local_time(iso: str | None) -> str:
 JOB_PURPOSE = {
     "collect": "Collects new findings for both functions and classifies them. No report, no email. "
                "Also at login, if the last collection is more than 6 hours old.",
-    "scouting": "Writes the Trend Scouting report for the last 7 days and emails it. "
-                "Also at login, if this week's report is missing (Mac was off).",
-    "scanning": "Writes the Quellenscanning report for the previous month and emails it. "
-                "Also at login, if that report is missing (Mac was off).",
+    "scouting": "Writes the weekly report (trends and developments, new publications of the source portfolio) "
+                "and emails it. Also at login, if this week's report is missing (Mac was off).",
 }
+WEEKLY = "weekly report"
+OLD_SCANNING = PREFIXES["scanning"]          # monthly Quellenscanning reports until 30.11.2026: still readable
+
+
+def report_mode(p: Path) -> str:
+    return "scanning" if p.name.startswith(OLD_SCANNING) else "scouting"
+
+
+def report_label(p: Path) -> str:
+    return f"Stichtag {stichtag(p):%d.%m.%Y}" + (" · Quellenscanning (monthly, old)" if report_mode(p) == "scanning" else "")
+
+
+def in_reports(r: dict) -> bool:
+    """Findings of switched-off sources leave reports and app; everything else is in the weekly report."""
+    return mode_of(r, sources_by_id) != "off"
 WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0]          # launchd: 0 = Sunday … 6 = Saturday
 
 
@@ -79,9 +92,6 @@ def render_schedules() -> None:
                 current = sched["weekday"] if sched and sched.get("weekday") is not None else d["weekday"]
                 weekday = st.selectbox("Weekday", WEEKDAY_ORDER, index=WEEKDAY_ORDER.index(current % 7),
                                        format_func=schedule.WEEKDAY_NAMES.get, key=f"weekday_{job}")
-            elif job == "scanning":
-                day = st.number_input("Day of the month", min_value=1, max_value=28, step=1, key=f"day_{job}",
-                                      value=int(sched["day"]) if sched and sched.get("day") else d["day"])
             else:
                 weekdays_only = st.checkbox("Monday to Friday only", key=f"weekdays_{job}",
                                             value=bool(sched and sched["weekdays_only"]))
@@ -110,8 +120,9 @@ def render_schedules() -> None:
             st.success(msg)
 
 
-def saved_reports(mode: str) -> list[Path]:
-    return [p for p in list_reports(settings.reports_dir) if p.name.startswith(PREFIXES[mode])]
+def saved_reports(mode: str | None = None) -> list[Path]:
+    """Reports of this function, newest first; None: all, also the older Quellenscanning reports."""
+    return [p for p in list_reports(settings.reports_dir) if mode is None or p.name.startswith(PREFIXES[mode])]
 
 
 def forget_delete() -> None:
@@ -120,7 +131,7 @@ def forget_delete() -> None:
 
 @st.dialog("Delete report", on_dismiss=forget_delete)
 def confirm_delete(path: Path, mode: str) -> None:
-    st.markdown(f"Delete the **{MODE_NAMES[mode]}** report of **Stichtag {stichtag(path):%d.%m.%Y}**?")
+    st.markdown(f"Delete the report of **{report_label(path)}**?")
     st.caption("The report and its finding list are deleted. The findings stay in TrendScan: the report can be "
                "created again for the same period (the summary is then written anew).")
     c1, c2 = st.columns(2)
@@ -138,7 +149,7 @@ def confirm_delete(path: Path, mode: str) -> None:
 def render_delete_report(mode: str) -> None:
     """Admin: delete a saved report of the selected function (with confirmation)."""
     st.markdown("**Delete a report**")
-    reports = saved_reports(mode)
+    reports = saved_reports()
     if msg := st.session_state.pop("delete_msg", None):
         st.success(msg)
     if not reports:
@@ -147,7 +158,7 @@ def render_delete_report(mode: str) -> None:
     options = [str(p_) for p_ in reports]
     shown = st.session_state.get(f"pick_{mode}")
     pick = st.selectbox("Report to delete", options, index=options.index(shown) if shown in options else 0,
-                        format_func=lambda n: f"Stichtag {stichtag(Path(n)):%d.%m.%Y}", key=f"del_pick_{mode}")
+                        format_func=lambda n: report_label(Path(n)), key=f"del_pick_{mode}")
     st.button("Delete…", icon=":material/delete:", key=f"del_{mode}",
               on_click=lambda: st.session_state.update(delete_target=(st.session_state[f"del_pick_{mode}"], mode)))
 
@@ -230,13 +241,13 @@ def render_how_it_works() -> None:
 
     with st.expander("ℹ️ How TrendScan works"):
         st.markdown(
-            f"1. **Collect** ({when('collect')}): TrendScan checks the selected sources of both functions and, "
-            "for Trend Scouting, searches the web (Bing News). New findings are stored. No email.\n"
+            f"1. **Collect** ({when('collect')}): TrendScan checks the sources of the portfolio and searches the "
+            "web (Bing News). New findings are stored. No email.\n"
             "2. **Classify**: Gemini sorts each new finding: area, relation to the trend radar, maturity, relevance "
             "for financial markets and central banks. Only public texts and the trend names and short "
             "descriptions go to Gemini.\n"
-            f"3. **Report**: Trend Scouting covers the last 7 days ({when('scouting')}); Quellenscanning covers "
-            f"the previous month ({when('scanning')}). Both are emailed.\n"
+            f"3. **Report** ({when('scouting')}): one weekly report with the trends and developments and the new "
+            "publications of the source portfolio, from the day after the last report up to today. It is emailed.\n"
             "4. **You**: read the report, filter the findings below, or create a report for a special period. "
             "Whether a topic becomes a radar trend is the team's decision.")
         st.caption("The Mac must be on. A missed run is caught up when it wakes up or at the next login.")
@@ -274,7 +285,7 @@ def render_status(mode: str) -> None:
     try:
         runs = store.recent_runs(30)
         state, last, current = collection_status(runs, mode)
-        mine = [r for r in store.radar_inbox() if belongs_to(r, mode, sources_by_id)]   # this function only
+        mine = [r for r in store.radar_inbox() if in_reports(r)]
         waiting = sum(1 for r in mine if r["radar_status"] != "done")
         if last:                                         # what the last collection added for this function
             t0, t1 = (datetime.fromisoformat(last[k]) for k in ("started_at", "finished_at"))
@@ -288,7 +299,7 @@ def render_status(mode: str) -> None:
     on = schedule.supported()
     collect_next = schedule.next_run(schedule.status("collect")) if on else None
     report_next = schedule.next_run(schedule.status(mode)) if on else None
-    reports = saved_reports(mode)
+    reports = saved_reports("scouting")
 
     c1, c2, c3 = st.columns(3)
     with c1.container(border=True, height="stretch"):
@@ -315,19 +326,18 @@ def render_status(mode: str) -> None:
             if datetime.fromisoformat(last["finished_at"]) - began > timedelta(hours=1):
                 st.caption("⚠️ Took long: the Mac was probably asleep. Keep it on power and awake at that time.")
     with c2.container(border=True, height="stretch"):
-        # Numbers of the selected function only, never the total of both (user decision 2026-11-25)
         rep = last["report"] if last else {}
         st.metric("New findings (last collection)", len(added) if last else "–")
         notes = [f"{sum(r['radar_status'] == 'done' for r in added)} of them classified by Gemini"] if last else []
         if waiting:
             notes.append(f"⏳ {waiting} waiting for Gemini (classified at the next collection)")
-        errors = [e for e in rep.get("source_log", []) if e.get("status") == "error" and e.get("mode", mode) == mode]
+        errors = [e for e in rep.get("source_log", []) if e.get("status") == "error"]
         if errors:
             notes.append(f"⚠️ {len(errors)} source(s) or searches not reachable")
         if notes:
             st.caption("  \n".join(notes))
     with c3.container(border=True, height="stretch"):
-        st.metric(f"Next {MODE_NAMES[mode]} report", day_time(report_next) if report_next else "Off")
+        st.metric("Next weekly report", day_time(report_next) if report_next else "Off")
         st.caption(f"Latest: Stichtag {stichtag(reports[0]):%d.%m.%Y}" if reports else "No report yet")
 
     if failed:
@@ -341,11 +351,10 @@ def render_status(mode: str) -> None:
 # ---------------- sidebar ----------------
 with st.sidebar:
     st.title("🔭 TrendScan")
-    mode = st.radio("Function", ["scanning", "scouting"], format_func=lambda m: MODE_NAMES[m], horizontal=True)
-    st.caption("Reports, radars, journals and institutions of the source portfolio: new publications, editions "
-               "and updates." if mode == "scanning" else
-               "News portals of the source portfolio and free web search in Data & AI, Digital Transformation, "
-               "Finanztechnologien, DLT and Cybersecurity.")
+    mode = "scouting"            # one weekly report since 30.11.2026 (Trend Scouting + Quellenscanning)
+    st.caption("One weekly report: trends and developments from the news portals of the source portfolio and "
+               "the free web search, and the new publications of the portfolio's reports, radars, journals and "
+               "institutions.")
 
     render_schedules()
 
@@ -359,26 +368,31 @@ with st.sidebar:
         st.markdown(f"**Trend radar ({len(trends)}):** " + ", ".join(
             t["id"] + (" (not defined yet)" if t.get("undefined") else "") for t in trends))
         st.caption("Reference: reference/Trend_Radar.md (read only). Search terms: config/trends.yaml.")
-        if mode == "scanning":
-            st.markdown("**Selected sources** (fixed list, checked daily):  \n" + "  \n".join(
-                f"{s.get('list_no', '–')} · [{s['name']}]({s['url']})"
-                for s in all_sources if s.get("mode") in ("scanning", "both") and s.get("enabled", True)))
-            st.caption(f"Reference: {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
-        else:
-            bing = web.get("bing") or {}
-            n_queries = (sum(len(q) for q in (bing.get("areas") or {}).values())
-                         + sum(1 for t in trends if t.get("search")) + len(bing.get("open_queries", [])))
-            st.markdown(f"**Web search** (Bing News): {n_queries} search queries per collection, news of the last "
-                        f"{bing.get('days', 7)} days, only from {len(web.get('quality_domains') or [])} quality "
-                        "sites:  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
-                        + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries (one per trend)\n"
-                        + f"- open: {len(bing.get('open_queries', []))} queries (topics not yet on the radar)")
-            st.markdown("**Selected sources** (fixed list, checked daily) – news portals and feeds:  \n" + "  \n".join(
-                f"{s.get('list_no', '+')} · [{s['name']}]({s['url']})" for s in all_sources
-                if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
-            if any(not s.get("list_no") and s.get("mode") in ("scouting", "both") and s.get("enabled", True)
-                   for s in all_sources):
-                st.caption("No. = source portfolio; + = additional feed of TrendScan.")
+        st.markdown("**Selected sources** (checked daily) – reports, radars, journals and institutions:  \n"
+                    + "  \n".join(f"{s.get('list_no', '–')} · [{s['name']}]({s['url']})" for s in all_sources
+                                  if s.get("mode") in ("scanning", "both") and s.get("enabled", True)))
+        st.caption(f"Reference: {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
+        bing = web.get("bing") or {}
+        n_queries = (sum(len(q) for q in (bing.get("areas") or {}).values())
+                     + sum(1 for t in trends if t.get("search")) + len(bing.get("open_queries", [])))
+        sites, from_portfolio = quality_sites(settings)
+        st.markdown(f"**Web search** (Bing News): {n_queries} search queries per collection, news of the last "
+                    f"{bing.get('days', 7)} days, only from {len(sites)} quality sites "
+                    f"({len(sites) - len(from_portfolio)} news sites + {len(from_portfolio)} sites of the source "
+                    "portfolio):  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
+                    + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries (one per trend)\n"
+                    + f"- open: {len(bing.get('open_queries', []))} queries (topics not yet on the radar)")
+        top = dropped_sites(store.recent_runs(7))
+        if top:
+            st.caption("Most dropped sites in the last collections (not on the quality list): "
+                       + ", ".join(f"{site} ({n})" for site, n in top)
+                       + ". Add good ones to `quality_domains` in config/sources.yaml.")
+        st.markdown("**Selected sources** (checked daily) – news portals and feeds:  \n" + "  \n".join(
+            f"{s.get('list_no', '+')} · [{s['name']}]({s['url']})" for s in all_sources
+            if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
+        if any(not s.get("list_no") and s.get("mode") in ("scouting", "both") and s.get("enabled", True)
+               for s in all_sources):
+            st.caption("No. = source portfolio (publications, section 3); + = news source, not in the list.")
         st.divider()
         render_delete_report(mode)
 
@@ -393,7 +407,7 @@ if settings.pipeline != "radar":
     st.info("TRENDSCAN_PIPELINE is set to 'evidence'. Open the evidence inbox with `streamlit run app_evidence.py`.")
     st.stop()
 
-st.header(f"{'📚' if mode == 'scanning' else '🧭'} {MODE_NAMES[mode]}")
+st.header("🧭 Weekly report")
 render_status(mode)          # first: has today's collection run?
 render_how_it_works()
 
@@ -464,26 +478,26 @@ if focus:
 
 # ---------------- 1. the report ----------------
 st.subheader("📄 Report")
-saved = saved_reports(mode)
+saved = saved_reports()
 if not saved:
     sched = schedule.status(mode) if schedule.supported() else None
     if sched:
-        st.info(f"No {MODE_NAMES[mode]} report yet. Schedule: {schedule.describe(mode, sched)}. The first report "
+        st.info(f"No {WEEKLY} yet. Schedule: {schedule.describe(mode, sched)}. The first report "
                 "is created and emailed automatically then (sidebar → ⏰ Schedules).")
     else:
-        st.warning(f"No {MODE_NAMES[mode]} report yet, and the automatic report is switched off. Turn it on in the "
+        st.warning(f"No {WEEKLY} yet, and the automatic report is switched off. Turn it on in the "
                    "sidebar under ⏰ Schedules, or create a report below.")
 else:
     # Search across all reports of this function; "Open" shows the report below.
     query = st.text_input("🔍 Search in all reports", key=f"search_{mode}",
                           placeholder="e.g. Tokenisation, Agent Trust, World Models")
     if query.strip():
-        hits = search_reports(settings.reports_dir, mode, query)
+        hits = search_reports(settings.reports_dir, None, query)
         st.caption(f"{len(hits)} report(s) mention „{md(query.strip())}“" + (" (showing 20)" if len(hits) > 20 else ""))
         for h in hits[:20]:
             with st.container(border=True):
                 c1, c2 = st.columns([5, 1])
-                c1.markdown(f"**Stichtag {h.stichtag:%d.%m.%Y}** · {h.count} hit(s)  \n"
+                c1.markdown(f"**{report_label(h.path)}** · {h.count} hit(s)  \n"
                             + "  \n".join(f"_{md(x)}_" for x in h.snippets))
                 if c2.button("Open", key=f"open_{h.path}", width="stretch"):
                     st.session_state[f"report_{mode}"] = str(h.path)
@@ -506,20 +520,20 @@ else:
         st.session_state[f"pick_{mode}"] = options[0]
     latest = str(saved[0])
     choice = y2.selectbox("Report", options, key=f"pick_{mode}",
-                          format_func=lambda n: f"Stichtag {stichtag(Path(n)):%d.%m.%Y}"
-                                                + (" · latest" if n == latest else ""))
+                          format_func=lambda n: report_label(Path(n)) + (" · latest" if n == latest else ""))
     path = Path(choice)
+    kind = report_mode(path)                            # older Quellenscanning reports keep their look
     text = path.read_text(encoding="utf-8")
     csv_file = path.with_name(f"Fundliste_{path.stem}.csv")
     d0, d1, d2, d3 = st.columns(4)
     day = f"{stichtag(path):%d.%m.%Y}"
-    publishable = publication_section(text, mode)       # Trend News / Lesetipp, when the report has texts
+    publishable = publication_section(text, kind)       # Trend News / Lesetipp, when the report has texts
     if publishable:
-        name = {"scouting": "Trend_News", "scanning": "Lesetipp"}[mode]
-        d3.download_button(f"⬇️ {SECTION[mode]} (.md)", publishable, file_name=f"{name}_{stichtag(path)}.md",
+        name = {"scouting": "Trend_News", "scanning": "Lesetipp"}[kind]
+        d3.download_button(f"⬇️ {SECTION[kind]} (.md)", publishable, file_name=f"{name}_{stichtag(path)}.md",
                            mime="text/markdown", key=f"dlp_{mode}", width="stretch",
                            help="Only the text proposal for publication – check facts, dates and names first")
-    d0.download_button(f"⬇️ Report {day} (.html)", report_html(text, mode), file_name=f"{path.stem}.html",
+    d0.download_button(f"⬇️ Report {day} (.html)", report_html(text, kind), file_name=f"{path.stem}.html",
                        mime="text/html", key=f"dlh_{mode}", width="stretch",
                        help="Designed report page, opens in any browser – best for sharing")
     d1.download_button(f"⬇️ Report {day} (.md)", text, file_name=path.name, mime="text/markdown", key=f"dl_{mode}",
@@ -560,7 +574,7 @@ if first := store.first_collection():
         start = began
         st.caption(f"📅 {start:%d.%m.%Y} – {end:%d.%m.%Y} (TrendScan started collecting on {began:%d.%m.%Y})")
 
-rows = [r for r in store.radar_inbox() if belongs_to(r, mode, sources_by_id)]
+rows = [r for r in store.radar_inbox() if in_reports(r)]
 shown = []
 for r in rows:
     f = r["radar"] if relation(r) else {}
@@ -639,7 +653,7 @@ def render_by_source() -> None:
     def no_key(r):
         no = str(sources_by_id.get(r["source_id"], {}).get("list_no", ""))
         return (0, int(no)) if no.isdigit() else (1, 0)
-    for r in sorted(relevant, key=no_key):
+    for r in sorted((r for r in relevant if r["source_id"] in sources_by_id), key=no_key):
         s_ = sources_by_id.get(r["source_id"], {})
         groups.setdefault(f"{s_.get('list_no', '–')} · {s_.get('name', r['source_name'])}", []).append(r)
     if not groups:
@@ -650,9 +664,8 @@ def render_by_source() -> None:
 
 
 views = {f"🗞 Recent findings ({len(relevant)})": render_recent,
-         f"🗂 All ({len(shown)})": lambda: render_all(mode)}
-if mode == "scanning":
-    views["📚 By source"] = render_by_source
+         f"🗂 All ({len(shown)})": lambda: render_all(mode),
+         "📚 By source": render_by_source}
 views[f"🔗 By radar trend ({len(connections(relevant))})"] = render_by_trend
 for t, view in zip(st.tabs(list(views)), views.values()):
     with t:

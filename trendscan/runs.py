@@ -129,8 +129,10 @@ def run_function(settings: Settings, store: Store, mode: str, trigger: str, star
     report, save it and (send=True) email it. Returns (report, (md_path, csv_path), email_location or None).
     collect: "auto" (only if the period ends today and the last collection is older than 6 hours),
     "always" or "never". Raises ScanBusy if another scan is running."""
-    from .report import (build_report, coverage_check, email_report, needs_collection, period_problem, report_period,
-                         save_report, select, wants_self_check)
+    from .report import (SCANNING_MERGED, build_report, coverage_check, email_report, needs_collection, period_problem,
+                         report_modes, report_period, save_report, select, wants_self_check)
+    if mode != "scouting":
+        raise ValueError(SCANNING_MERGED)
     default_start, default_end = report_period(settings, store, mode, now.date() if now else None)
     start, end = start or default_start, end or default_end
     if problem := period_problem(store, start, end):
@@ -138,7 +140,8 @@ def run_function(settings: Settings, store: Store, mode: str, trigger: str, star
     needed, why = needs_collection(store, mode, end, now)
     if collect == "always" or (collect == "auto" and needed):
         progress(f"Sammeln für {mode} ({why}) …")
-        run_and_record(settings, store, trigger, analyzer=analyzer, progress=progress, sleep=sleep, modes=(mode,))
+        run_and_record(settings, store, trigger, analyzer=analyzer, progress=progress, sleep=sleep,
+                       modes=report_modes(mode))
         collected = f"neu gesammelt ({why})"
     else:
         progress(f"Keine neue Sammlung nötig ({why}).")

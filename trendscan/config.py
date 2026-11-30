@@ -274,6 +274,29 @@ def number_sources(sources: list[dict], entries: list[dict]) -> list[dict]:
     return out
 
 
+FEED_HOST = re.compile(r"^(www|feeds?|rss)\.")
+
+
+def quality_sites(settings: "Settings") -> tuple[list[str], list[str]]:
+    """(all quality sites, sites added from the source portfolio). The web search keeps results from the
+    `quality_domains` of sources.yaml AND from every source of the team's source portfolio, so a source
+    the team trusts is never dropped (user decision 2026-11-30). Addresses like feed.infoq.com count as
+    infoq.com."""
+    from urllib.parse import urlsplit
+    data = yaml.safe_load(settings.sources_file.read_text(encoding="utf-8")) or {}
+    listed = [d.lower().strip() for d in ((data.get("web_search") or {}).get("quality_domains") or [])]
+    _, entries = load_source_list(settings.source_list_file)
+    added: list[str] = []
+    for s in number_sources(data.get("sources") or [], entries):
+        if not s.get("list_no"):
+            continue                                   # an additional feed of TrendScan, not the portfolio
+        for url in (s.get("home"), s.get("url")):
+            host = FEED_HOST.sub("", urlsplit(url or "").netloc.lower())
+            if host and not any(host == d or host.endswith("." + d) for d in listed + added):
+                added.append(host)
+    return listed + added, added
+
+
 def load_source_list(path: Path) -> tuple[str, list[dict]]:
     """(title, entries) of the reference source list; ("", []) if the file is missing."""
     if not path.exists():

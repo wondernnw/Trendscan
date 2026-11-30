@@ -37,7 +37,7 @@
 sources:
   # ---------- 1. Sektorübergreifende Entdeckungs- und Nachrichtenquellen ----------
   - id: mit-tr
-    list_entry: "MIT Technology Review"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: MIT Technology Review
     type: rss
@@ -47,7 +47,7 @@ sources:
     max_items: 10
 
   - id: ieee-spectrum
-    list_entry: "IEEE Spectrum"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: IEEE Spectrum
     type: rss
@@ -57,7 +57,7 @@ sources:
     max_items: 30
 
   - id: heise
-    list_entry: "heise online"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: heise online – Top-News
     type: rss
@@ -67,7 +67,7 @@ sources:
     max_items: 60             # the whole top feed (about 2–3 days)
 
   - id: heise-security
-    list_entry: "heise online"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: heise online – Security
     type: rss
@@ -77,7 +77,7 @@ sources:
     max_items: 20
 
   - id: heise-developer
-    list_entry: "heise online"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: heise online – Developer
     type: rss
@@ -87,7 +87,7 @@ sources:
     max_items: 20
 
   - id: hackernews
-    list_entry: "Hacker News – Y Combinator"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: Hacker News (Top)
     type: hackernews
@@ -131,7 +131,7 @@ sources:
     max_items: 10
 
   - id: hf-daily-papers
-    list_entry: "Hugging Face – Daily Papers"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # news stream: weekly Trend Scouting
     name: Hugging Face – Daily Papers
     type: hf_daily
@@ -140,7 +140,7 @@ sources:
     max_items: 20             # the papers with most upvotes (community pre-selection)
 
   - id: import-ai
-    list_entry: "Import AI – Jack Clark"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # weekly newsletter: weekly Trend Scouting
     name: Import AI – Jack Clark
     type: rss
@@ -151,7 +151,7 @@ sources:
     max_items: 5
 
   - id: the-batch
-    list_entry: "The Batch – DeepLearning.AI"
+    # news source: no longer in the Quellenportfolio (30.11.2026), its site is a quality site below
     mode: scouting            # weekly newsletter: weekly Trend Scouting
     name: The Batch – DeepLearning.AI
     type: watch
@@ -609,8 +609,10 @@ web_search:
       - 'fintech innovation OR "financial technology" breakthrough'
   hackernews:
     enabled: false            # Hacker News is now a source of the portfolio (no. 4, Trend Scouting)
-  # High-quality sites only: web results from other sites are dropped (and counted in the
-  # source log). A site matches if its address ends with one of these, e.g. "reuters.com".
+  # High-quality sites only: web results from other sites are dropped (counted, and the most dropped
+  # sites are named in the search log of the report and in the app). A site matches if its address ends
+  # with one of these, e.g. "reuters.com". Every source of the team's source portfolio counts as a
+  # quality site automatically (config.quality_sites); this list adds further news sites.
   quality_domains:
     # international news and business
     - reuters.com
@@ -692,6 +694,12 @@ web_search:
     - europa.eu
     - nist.gov
     - bsi.bund.de
+    # news sources of the weekly report (not in the Quellenportfolio since 30.11.2026, user request)
+    - news.ycombinator.com
+    - huggingface.co
+    - importai.substack.com
+    - deeplearning.ai
+    - cloudblog.withgoogle.com
     # research labs and official company research blogs (findings are flagged as vendor claims)
     - research.google
     - blog.google

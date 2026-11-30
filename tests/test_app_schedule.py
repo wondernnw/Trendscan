@@ -49,11 +49,11 @@ def test_status_is_clear_and_a_switch_turns_jobs_on(fake_launchd):
     at = app()
     assert not at.exception
     assert "**Daily collection** — ✅ On · daily at 15:00" in text(at)
-    assert "**Trend Scouting** — ⭕ Off" in text(at) and "**Quellenscanning** — ⭕ Off" in text(at)
+    assert "**Weekly report** — ⭕ Off" in text(at) and "Quellenscanning" not in text(at)   # one report since 30.11.
     next(t for t in at.sidebar.toggle if t.key == "on_scouting").set_value(True).run()
     assert fake_launchd["calls"] == [("scouting", 12, 0, 5, None)]
-    assert "**Trend Scouting** — ✅ On · every Friday at 12:00" in text(at)
-    assert any("Trend Scouting is on" in m.value for m in at.sidebar.success)
+    assert "**Weekly report** — ✅ On · every Friday at 12:00" in text(at)
+    assert any("Weekly report is on" in m.value for m in at.sidebar.success)
 
 
 def test_weekday_day_and_time_can_be_changed(fake_launchd):
@@ -65,12 +65,6 @@ def test_weekday_day_and_time_can_be_changed(fake_launchd):
     next(b for b in at.sidebar.button if b.key == "save_scouting").click().run()
     assert fake_launchd["calls"][-1] == ("scouting", 9, 30, 3, None)
     assert "every Wednesday at 09:30" in text(at)
-
-    next(t for t in at.sidebar.toggle if t.key == "on_scanning").set_value(True).run()
-    next(n for n in at.sidebar.number_input if n.key == "day_scanning").set_value(3).run()
-    next(b for b in at.sidebar.button if b.key == "save_scanning").click().run()
-    assert fake_launchd["calls"][-1] == ("scanning", 12, 0, None, 3)
-    assert "monthly on day 3 at 12:00" in text(at)
 
     next(c for c in at.sidebar.checkbox if c.key == "weekdays_collect").check().run()
     next(b for b in at.sidebar.button if b.key == "save_collect").click().run()
@@ -113,3 +107,18 @@ def test_next_run_daily_weekly_monthly():
     saturday = datetime(2026, 11, 21, 10, 0, tzinfo=timezone.utc)
     assert schedule.next_run(weekdays, saturday) == datetime(2026, 11, 23, 9, 0, tzinfo=timezone.utc)
     assert schedule.next_run(None, now) is None
+
+
+def test_the_retired_monthly_schedule_is_removed(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(schedule, "supported", lambda: True)
+    monkeypatch.setattr(schedule, "_launchctl", lambda *a: calls.append(a))
+    monkeypatch.setattr(schedule.Path, "home", lambda: tmp_path)
+    agents = tmp_path / "Library" / "LaunchAgents"
+    agents.mkdir(parents=True)
+    (agents / "local.trendscan.scanning.plist").write_bytes(b"x")
+    (agents / "local.trendscan.scouting.plist").write_bytes(b"x")
+    assert schedule.remove_retired() == ["scanning"] and calls[0][0] == "bootout"
+    assert not (agents / "local.trendscan.scanning.plist").exists()
+    assert (agents / "local.trendscan.scouting.plist").exists()           # the weekly report stays
+    assert schedule.remove_retired() == [] and "scanning" not in schedule.JOBS

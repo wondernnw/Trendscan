@@ -188,10 +188,9 @@ def email_html(mode: str, start: date, end: date, counts: dict, markdown_text: s
     a, s, _ = ACCENT.get(mode, ACCENT["scanning"])
     title, _, _ = _split_header(markdown_text)
     overview = _email_inline_styles(_body_html(first_section(markdown_text)), a, s)
-    figures = ([(counts.get("relevant", 0), "neue relevante Veröffentlichungen"), (counts.get("hot", 0), "Hot Publikationen 🔥🔥🔥"),
-                (counts.get("updates", 0), "neue Ausgaben/Versionen")] if mode == "scanning" else
-               [(counts.get("relevant", 0), "relevante Funde"), (counts.get("signals", 0), "mögliche Trendsignale"),
-                (counts.get("hot", 0), "Hot Topics 🔥🔥🔥")])
+    figures = [(counts.get("relevant", 0), "relevante Funde"),
+               (counts.get("publications", 0), "neue Veröffentlichungen aus dem Quellenportfolio"),
+               (counts.get("hot", 0), "Hot Topics und Publikationen 🔥🔥🔥")]
     cells = "".join(
         f'<td width="33%" style="padding:12px 8px;text-align:center;background:{s};border-radius:8px">'
         f'<div style="font-size:24px;font-weight:700;color:{a}">{n}</div>'

@@ -51,6 +51,7 @@ def is_quality(url: str, domains: list[str]) -> bool:
 class SearchResult:
     items: list[Item] = field(default_factory=list)
     dropped: int = 0               # results from sites outside the quality list
+    dropped_sites: dict[str, int] = field(default_factory=dict)   # which sites, how often
     total: int = 0                 # results the search returned
 
 
@@ -80,6 +81,7 @@ def bing_news(query: str, label: str, domains: list[str], max_items: int | None 
             continue
         if not is_quality(url, domains):
             out.dropped += 1
+            out.dropped_sites[site_of(url)] = out.dropped_sites.get(site_of(url), 0) + 1
             continue
         published = to_iso(e.get("published_parsed"))
         if published and published < cutoff.isoformat():
