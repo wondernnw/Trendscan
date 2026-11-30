@@ -368,10 +368,14 @@ with st.sidebar:
         st.markdown(f"**Trend radar ({len(trends)}):** " + ", ".join(
             t["id"] + (" (not defined yet)" if t.get("undefined") else "") for t in trends))
         st.caption("Reference: reference/Trend_Radar.md (read only). Search terms: config/trends.yaml.")
-        st.markdown("**Selected sources** (checked daily) – reports, radars, journals and institutions:  \n"
+        st.markdown("**Source portfolio** (section 3: new publications), checked daily:  \n"
                     + "  \n".join(f"{s.get('list_no', '–')} · [{s['name']}]({s['url']})" for s in all_sources
                                   if s.get("mode") in ("scanning", "both") and s.get("enabled", True)))
-        st.caption(f"Reference: {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
+        st.caption(f"Numbered as in {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
+        st.markdown("**News sources** (section 2: trends and developments), checked daily:  \n" + "  \n".join(
+            f"{s.get('list_no') or '+'} · [{s['name']}]({s['url']})" for s in all_sources
+            if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
+        st.caption("No. = also in the source portfolio (its reports are in section 3); + = news source only.")
         bing = web.get("bing") or {}
         n_queries = (sum(len(q) for q in (bing.get("areas") or {}).values())
                      + sum(1 for t in trends if t.get("search")) + len(bing.get("open_queries", [])))
@@ -387,12 +391,6 @@ with st.sidebar:
             st.caption("Most dropped sites in the last collections (not on the quality list): "
                        + ", ".join(f"{site} ({n})" for site, n in top)
                        + ". Add good ones to `quality_domains` in config/sources.yaml.")
-        st.markdown("**Selected sources** (checked daily) – news portals and feeds:  \n" + "  \n".join(
-            f"{s.get('list_no', '+')} · [{s['name']}]({s['url']})" for s in all_sources
-            if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
-        if any(not s.get("list_no") and s.get("mode") in ("scouting", "both") and s.get("enabled", True)
-               for s in all_sources):
-            st.caption("No. = source portfolio (publications, section 3); + = news source, not in the list.")
         st.divider()
         render_delete_report(mode)
 
