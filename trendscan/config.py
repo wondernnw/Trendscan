@@ -144,7 +144,12 @@ def parse_trend_radar(text: str) -> list[dict]:
             continue
         desc = cells[2].replace("**", "").strip()
         undefined = any(m in desc.lower() for m in UNDEFINED_MARKERS)
-        trends.append({"id": cells[0], "name": cells[1].replace("**", ""), "description": "" if undefined else desc,
+        name = cells[1].replace("**", "").strip()
+        # "BOAT | BOAT | Business Orchestration and Automation Technologies: …": the name is only the ID,
+        # the full name opens the description (user decision 2026-11-30; no edit of the reference file)
+        if name == cells[0] and not undefined and (m := re.match(r"([^:]{3,80}):\s", desc)):
+            name = m.group(1).strip()
+        trends.append({"id": cells[0], "name": name, "description": "" if undefined else desc,
                        "undefined": undefined})
     return trends
 

@@ -59,8 +59,11 @@ def test_one_weekly_report_area_and_the_findings_of_all_sources(app_env):
     assert next(s for s in at.selectbox if s.label == "Period").value == "Last 7 days"   # default view
     assert any("No weekly report yet" in i.value for i in at.info)          # no report: explains the schedule
     assert any("Web sub four" in t for t in titles(at)) and any("Update two" in t for t in titles(at))
-    by_source = tab_text(tab(at, "📚"))
-    assert "Web sub four" not in by_source                                  # the web search is no source
+    by_source = tab(at, "📚")                       # every relevant finding once, grouped like the report
+    heads = [m.value for m in by_source.markdown if m.value.startswith("**") and "section" in m.value]
+    assert heads == ["**Source portfolio (section 3: new publications)** — 2", "**News sources (section 2)** — 0",
+                     "**Web search, Bing News (section 2)** — 1"]
+    assert [e.label for e in by_source.expander] == ["10 · Feed — 2", "Example — 1"]
     assert not [b for b in at.sidebar.button if b.label == "Collect now"]     # the schedules collect
     assert not [m for m in at.multiselect if m.label == "Relevance hoch/mittel"]   # filtered on ratings: gone
 

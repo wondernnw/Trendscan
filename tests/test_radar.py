@@ -175,6 +175,12 @@ def test_trend_radar_reference_file_is_parsed():
                       {"id": "NC", "name": "Neurocash", "description": "", "undefined": True}]
     version, real = load_trends(load_settings().trends_file, load_settings().trend_radar_file)
     assert len(real) == 23 and next(t for t in real if t["id"] == "QC")["search"]
+    # a name that is only the ID: the full name from the start of the description
+    [boat, xr] = parse_trend_radar("| ID | Trend | Kurzbeschreibung |\n|---|---|---|\n"
+                                   "| BOAT | BOAT | Business Orchestration and Automation Technologies: Plattformen. |\n"
+                                   "| XR | XR | Virtuelle Welten ohne Doppelpunkt. |\n")
+    assert boat["name"] == "Business Orchestration and Automation Technologies"
+    assert boat["description"].startswith("Business Orchestration") and xr["name"] == "XR"
 
 
 def test_gemini_outage_keeps_findings_waiting(env):

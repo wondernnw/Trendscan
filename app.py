@@ -24,7 +24,7 @@ from trendscan.radar import AREAS, RadarReport, mode_of, trend_label
 from trendscan.html_report import report_html
 from trendscan.publish import SECTION, publication_section
 from trendscan.report import (FILE_PREFIX, PREFIXES, classification_rows, collection_start, default_period, delete_report,
-                              dropped_sites, evidence_rows, finding_date, in_period, list_reports, load_sources_all, needs_collection,
+                              evidence_rows, finding_date, in_period, list_reports, load_sources_all, needs_collection,
                               report_period, search_reports, wants_self_check)
 from trendscan.runs import ScanBusy, report_from_dict, run_function
 from trendscan.storage import Store
@@ -372,10 +372,6 @@ with st.sidebar:
                     + "  \n".join(f"{s.get('list_no', '–')} · [{s['name']}]({s['url']})" for s in all_sources
                                   if s.get("mode") in ("scanning", "both") and s.get("enabled", True)))
         st.caption(f"Numbered as in {settings.source_list_file.name} (read only). Technical setup: config/sources.yaml.")
-        st.markdown("**News sources** (section 2: trends and developments), checked daily:  \n" + "  \n".join(
-            f"{s.get('list_no') or '+'} · [{s['name']}]({s['url']})" for s in all_sources
-            if s.get("mode") in ("scouting", "both") and s.get("enabled", True)))
-        st.caption("No. = also in the source portfolio (its reports are in section 3); + = news source only.")
         bing = web.get("bing") or {}
         n_queries = (sum(len(q) for q in (bing.get("areas") or {}).values())
                      + sum(1 for t in trends if t.get("search")) + len(bing.get("open_queries", [])))
@@ -386,11 +382,6 @@ with st.sidebar:
                     "portfolio):  \n" + "".join(f"- {a}: {len(q)} queries\n" for a, q in (bing.get("areas") or {}).items())
                     + f"- radar trends: {sum(1 for t in trends if t.get('search'))} queries (one per trend)\n"
                     + f"- open: {len(bing.get('open_queries', []))} queries (topics not yet on the radar)")
-        top = dropped_sites(store.recent_runs(7))
-        if top:
-            st.caption("Most dropped sites in the last collections (not on the quality list): "
-                       + ", ".join(f"{site} ({n})" for site, n in top)
-                       + ". Add good ones to `quality_domains` in config/sources.yaml.")
         st.divider()
         render_delete_report(mode)
 
@@ -645,20 +636,44 @@ def render_by_trend() -> None:
             render_list(rs, "")
 
 
+def source_group(r: dict) -> str:
+    """Like the report: "portfolio" (scanning sources, section 3), "news" (news feeds, section 2) or
+    "web" (Bing News and other web results without a configured source, section 2)."""
+    if r["source_id"] not in sources_by_id:
+        return "web"
+    return "portfolio" if mode_of(r, sources_by_id) == "scanning" else "news"
+
+
 def render_by_source() -> None:
-    st.caption("The relevant findings, grouped by source of the portfolio.")
-    groups: dict[str, list[dict]] = {}
-    def no_key(r):
-        no = str(sources_by_id.get(r["source_id"], {}).get("list_no", ""))
-        return (0, int(no)) if no.isdigit() else (1, 0)
-    for r in sorted((r for r in relevant if r["source_id"] in sources_by_id), key=no_key):
+    """Every relevant finding once, grouped like the report (user decision 2026-11-30): the numbered
+    sources of the portfolio, the news feeds, the web search by publisher. The counts add up to the tab
+    🗞 Recent findings."""
+    st.caption("The relevant findings by source, grouped like the report. Together they are all relevant "
+               "findings of the period.")
+    parts = {"portfolio": ("Source portfolio (section 3: new publications)", {}),
+             "news": ("News sources (section 2)", {}), "web": ("Web search, Bing News (section 2)", {})}
+    for r in relevant:
+        kind = source_group(r)
         s_ = sources_by_id.get(r["source_id"], {})
-        groups.setdefault(f"{s_.get('list_no', '–')} · {s_.get('name', r['source_name'])}", []).append(r)
-    if not groups:
-        st.caption("No relevant new publications in this period.")
-    for name, items in groups.items():
-        with st.expander(f"{name} — {len(items)}"):
-            render_list(items, "")
+        if kind == "portfolio":
+            no = str(s_.get("list_no") or "")
+            key = ((0, int(no)) if no.isdigit() else (1, 0), f"{no or '–'} · {s_.get('name', r['source_name'])}")
+        elif kind == "news":
+            key = ((0, 0), s_.get("name", r["source_name"]))
+        else:
+            key = ((0, 0), publisher(r).strip() or r["source_name"])
+        parts[kind][1].setdefault(key, []).append(r)
+    for kind, (title, groups) in parts.items():
+        st.markdown(f"**{title}** — {sum(len(v) for v in groups.values())}")
+        if not groups:
+            st.caption("No relevant findings in this period.")
+            continue
+        # portfolio: in list order; news and web search: most findings first
+        order = (sorted(groups, key=lambda k: k[0]) if kind == "portfolio"
+                 else sorted(groups, key=lambda k: (-len(groups[k]), k[1].lower())))
+        for key in order:
+            with st.expander(f"{key[1]} — {len(groups[key])}"):
+                render_list(groups[key], "")
 
 
 views = {f"🗞 Recent findings ({len(relevant)})": render_recent,

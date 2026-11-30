@@ -610,7 +610,7 @@ web_search:
   hackernews:
     enabled: false            # Hacker News is now a source of the portfolio (no. 4, Trend Scouting)
   # High-quality sites only: web results from other sites are dropped (counted, and the most dropped
-  # sites are named in the search log of the report and in the app). A site matches if its address ends
+  # sites are named in the search log of the report). A site matches if its address ends
   # with one of these, e.g. "reuters.com". Every source of the team's source portfolio counts as a
   # quality site automatically (config.quality_sites); this list adds further news sites.
   quality_domains:
@@ -678,6 +678,7 @@ web_search:
     - cyberscoop.com
     # finance and central banking
     - finextra.com
+    - pymnts.com              # payments and fintech news (added 30.11.2026 from the dropped-sites list)
     - thebanker.com
     - americanbanker.com
     - risk.net
